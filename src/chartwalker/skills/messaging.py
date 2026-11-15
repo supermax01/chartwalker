@@ -86,7 +86,12 @@ def create_recall(
         "([pid, l, fn, dob]) => setpatient(pid, l, fn, dob)",
         [p["pid"], p["lname"], p["fname"], str(p["DOB"])],
     )
-    f.wait_for_function("() => document.querySelector('#new_pid').value !== ''")
+    # The page also calls setpatient() on load for the open chart. Each lookup's
+    # callback resets the date, reason, provider and facility: wait for both.
+    f.wait_for_function(
+        "pid => jQuery.active === 0 && document.querySelector('#new_pid').value === pid",
+        arg=str(p["pid"]),
+    )
     f.fill("#new_recall_name", f"{p['lname']}, {p['fname']}")
     f.fill("#form_recall_date", date)
     ui.page.keyboard.press("Escape")
