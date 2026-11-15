@@ -58,3 +58,6 @@ htmlcov/
 /snapshots/
 /out/
 .env
+
+# Benchmark outputs (trajectories hold screenshots)
+/runs/
