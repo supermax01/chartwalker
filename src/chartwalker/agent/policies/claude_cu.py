@@ -8,28 +8,35 @@ failure, the failed block gets `is_error` with a description and every later blo
 gets exactly "Not executed: an earlier computer action in this turn failed.".
 Coordinates are in the pixel space of the screenshots we send (1280x800, under the
 toolset's limits, so no scaling). History is append-only (pruning screenshots is
-not allowed on these models). Requires ANTHROPIC_API_KEY; every call is checked
-against and charged to the spend cap (agent/budget.py).
+not allowed on these models). Every call is checked
+against and charged to the spend cap (agent/budget.py). Requests go through the
+Anthropic SDK when ANTHROPIC_API_KEY is set, or else through the `ant` CLI.
 """
 
 from __future__ import annotations
 
 import base64
 import io
+import json
 import os
+import shutil
+import subprocess
+import time
+from types import SimpleNamespace
 
 from PIL import Image
 
 from chartwalker.agent import actions as A
-from chartwalker.agent.budget import Budget, cost
+from chartwalker.agent.budget import PRICES, Budget, cost
 from chartwalker.agent.env import Observation
 
 TOOLSET = {"type": "computer_toolset_20260801"}
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 SYSTEM = (
     "You are operating OpenEMR, an electronic health record, in a sandbox that contains only "
-    "synthetic patients. Complete the user's task through the user interface. Verify each step "
-    "with a screenshot; end each group of actions with a screenshot so you can verify the result "
+    "synthetic patients. Complete the user's task through the user interface. The task comes "
+    "with a screenshot of the current screen, and every tool result ends with a new one, so do "
+    "not request a screenshot unless you need a fresh look. Verify each step "
     "before continuing. Native browser dialogs are described in tool results; answer them by "
     "clicking OK or Cancel on the drawn dialog, or by pressing Return or Escape. When the task is "
     "complete, stop calling tools and reply with a short final answer (for questions, the answer "
@@ -41,6 +48,10 @@ KEYS = {"return": "Enter", "enter": "Enter", "esc": "Escape", "escape": "Escape"
         "page_up": "PageUp", "up": "ArrowUp", "down": "ArrowDown", "left": "ArrowLeft",
         "right": "ArrowRight", "home": "Home", "end": "End"}  # fmt: skip
 WHEEL_PX = 100  # pixels per scroll click
+SUPPORTED = {
+    "screenshot", "zoom", "cursor_position", "left_click", "right_click", "middle_click",
+    "double_click", "triple_click", "mouse_move", "left_click_drag", "type", "key", "scroll", "wait",
+}  # fmt: skip
 
 
 def _png_b64(png: bytes) -> dict:
@@ -59,6 +70,56 @@ def _key(text: str) -> str:
     return "+".join(KEYS.get(p.strip().lower(), p.strip()) for p in text.split("+"))
 
 
+class AntMessages:
+    """The Messages API through `ant`, Anthropic's command-line tool, using its
+    configured profile (`ant auth`). The request body goes to `ant messages create`
+    on stdin and the response comes back as JSON, so screenshots never hit the
+    argument-length limit and no key passes through this process."""
+
+    def __init__(self, ant: str = "ant", profile: str | None = None, timeout: float = 600.0):
+        self.ant, self.profile, self.timeout = ant, profile, timeout
+
+    def create(self, **body):
+        cmd = [self.ant, "messages", "create", "--format", "json", "--format-error", "json"]
+        if self.profile:
+            cmd += ["--profile", self.profile]
+        payload = json.dumps(body).encode()
+        for attempt in range(4):
+            proc = subprocess.run(
+                cmd, input=payload, capture_output=True, timeout=self.timeout, check=False
+            )
+            if proc.returncode == 0:
+                break
+            err = proc.stderr.decode()[:600]
+            # Retry rate limits, overload and server errors; a bad request is final.
+            transient = any(s in err for s in ("429", "529", "rate_limit", "overloaded", '"5'))
+            if attempt == 3 or not transient:
+                raise RuntimeError(f"ant messages create failed: {err}")
+            time.sleep(5 * 2**attempt)
+        data = json.loads(proc.stdout)
+        u = data.get("usage") or {}
+        usage = SimpleNamespace(
+            input_tokens=u.get("input_tokens", 0),
+            output_tokens=u.get("output_tokens", 0),
+            cache_read_input_tokens=u.get("cache_read_input_tokens", 0),
+            cache_creation_input_tokens=u.get("cache_creation_input_tokens", 0),
+        )
+        return SimpleNamespace(
+            stop_reason=data.get("stop_reason"), content=data.get("content", []), usage=usage
+        )
+
+
+def default_client():
+    """The Anthropic SDK when ANTHROPIC_API_KEY is set, else the `ant` CLI."""
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        import anthropic  # optional dependency: uv sync --group hosted
+
+        return anthropic.Anthropic()
+    if shutil.which("ant"):
+        return SimpleNamespace(messages=AntMessages())
+    raise RuntimeError("set ANTHROPIC_API_KEY or install and authenticate the `ant` CLI")
+
+
 class ClaudeComputerUse:
     def __init__(
         self,
@@ -66,18 +127,16 @@ class ClaudeComputerUse:
         *,
         client=None,
         budget: Budget | None = None,
-        max_tokens: int = 4096,
+        max_tokens: int = 16000,
     ):
+        if model not in PRICES:
+            raise ValueError(f"unknown Claude model {model!r}; expected one of {', '.join(PRICES)}")
         self.model = model
         self.name = model
         self.budget = budget or Budget()
         self.max_tokens = max_tokens
         if client is None:
-            if not os.environ.get("ANTHROPIC_API_KEY"):
-                raise RuntimeError("set ANTHROPIC_API_KEY to run the Claude computer-use adapter")
-            import anthropic  # optional dependency: uv sync --group hosted
-
-            client = anthropic.Anthropic()
+            client = default_client()
         self.client = client
         self.messages: list[dict] = []
         self.pending: list[dict] = []  # tool_use blocks awaiting results
@@ -106,6 +165,11 @@ class ClaudeComputerUse:
                     ]
                 elif name == "screenshot":
                     r["content"] = [_png_b64(obs.screenshot)]
+                elif name not in SUPPORTED:
+                    r["is_error"] = True
+                    r["content"] = [
+                        {"type": "text", "text": f"The action {name!r} is not supported here."}
+                    ]
                 else:
                     r["content"] = [{"type": "text", "text": "OK"}]
             elif i == ran:
@@ -124,7 +188,6 @@ class ClaudeComputerUse:
                     *last["content"],
                     {"type": "text", "text": f'A browser dialog is open: "{obs.dialog}".'},
                 ]
-            last["cache_control"] = {"type": "ephemeral"}
         return results
 
     def _zoom(self, png: bytes, region) -> bytes:
@@ -146,8 +209,14 @@ class ClaudeComputerUse:
                     {"type": "text", "text": f'A browser dialog is open: "{obs.dialog}".'}
                 )
             self.messages.append({"role": "user", "content": content})
-        else:
+        elif self.pending:
             self.messages.append({"role": "user", "content": self._results(obs)})
+        else:  # the previous reply was cut off: ask it to continue
+            content = [
+                {"type": "text", "text": "Your last reply was cut off. Continue."},
+                _png_b64(obs.screenshot),
+            ]
+            self.messages.append({"role": "user", "content": content})
         self.budget.check()
         resp = self.client.messages.create(
             model=self.model,
@@ -155,6 +224,10 @@ class ClaudeComputerUse:
             system=SYSTEM,
             tools=[TOOLSET],
             messages=self.messages,
+            # Automatic caching: the breakpoint follows the newest block, so each turn
+            # reads the previous prefix from cache. (Per-block markers would exceed the
+            # limit of four breakpoints after a few turns.)
+            cache_control={"type": "ephemeral"},
         )
         u = resp.usage
         usd = cost(
@@ -181,6 +254,8 @@ class ClaudeComputerUse:
         self.pending = [
             b for b in blocks if b.get("type") == "tool_use" and b.get("toolset_name") == "computer"
         ]
+        if resp.stop_reason == "max_tokens" and not self.pending:
+            return A.Decision([A.Wait(0)], thought=text, usage=usage, raw=text)
         if not self.pending:
             return A.Decision([A.Done(text)], thought=text, usage=usage, raw=text)
         acts = [self._action(b["name"], b.get("input", {})) for b in self.pending]

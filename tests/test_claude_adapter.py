@@ -139,3 +139,24 @@ def test_scroll_zoom_and_dialog_text(tmp_path):
     )
     assert zoomed.size == (640, 400)
     assert "Delete this issue?" in str(results[-1]["content"])
+
+
+def test_ant_cli_client_sends_body_on_stdin(monkeypatch):
+    import json as _json
+    import subprocess
+
+    from chartwalker.agent.policies.claude_cu import AntMessages
+
+    seen = {}
+
+    def fake_run(cmd, input, capture_output, timeout, check):
+        seen["cmd"], seen["body"] = cmd, _json.loads(input)
+        out = {"stop_reason": "end_turn", "content": [{"type": "text", "text": "hi"}],
+               "usage": {"input_tokens": 3, "output_tokens": 1}}  # fmt: skip
+        return subprocess.CompletedProcess(cmd, 0, _json.dumps(out).encode(), b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    resp = AntMessages().create(model="claude-sonnet-5-5", max_tokens=5, messages=[])
+    assert seen["cmd"][:3] == ["ant", "messages", "create"]
+    assert seen["body"]["model"] == "claude-sonnet-5-5"
+    assert resp.stop_reason == "end_turn" and resp.usage.input_tokens == 3
