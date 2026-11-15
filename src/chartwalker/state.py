@@ -25,6 +25,8 @@ NOISE_TABLES = frozenset(
         "user_settings",  # UI state (open tabs, filter values)
         "recent_patients",  # per-user list of recently opened charts
         "clinical_rules_log",  # clinical-reminder widget evaluation on chart open
+        "uuid_registry",  # identifier index OpenEMR fills lazily as pages list records
+        "uuid_mapping",
     }
 )
 
@@ -49,16 +51,19 @@ _pk_cache: dict[str, tuple[str, ...]] = {}
 
 
 def primary_key(table: str) -> tuple[str, ...]:
+    """The table's PRIMARY KEY, or else its first unique index (patient_data has
+    only unique indexes)."""
     if table not in _pk_cache:
         rows = sandbox.query(
-            "select column_name c from information_schema.key_column_usage"
-            " where table_schema = 'openemr' and table_name = %s"
-            " and constraint_name = 'PRIMARY' order by ordinal_position",
+            "select index_name i, column_name c, seq_in_index s from information_schema.statistics"
+            " where table_schema = 'openemr' and table_name = %s and non_unique = 0"
+            " order by index_name = 'PRIMARY' desc, index_name, seq_in_index",
             (table,),
         )
         if not rows:
-            raise ValueError(f"table {table!r} has no primary key; cannot watch it")
-        _pk_cache[table] = tuple(r["c"] for r in rows)
+            raise ValueError(f"table {table!r} has no primary or unique key; cannot watch it")
+        first = rows[0]["i"]
+        _pk_cache[table] = tuple(r["c"] for r in rows if r["i"] == first)
     return _pk_cache[table]
 
 
