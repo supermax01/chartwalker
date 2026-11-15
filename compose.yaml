@@ -1,0 +1,79 @@
+# Chartwalker sandbox: OpenEMR 8.5.0 + MariaDB 12.3.3, synthetic data only.
+#
+# - Images are pinned by digest (linux/arm64 variants pulled 2026-11-14).
+# - `sandbox` is an internal Docker network: OpenEMR and MariaDB have no route
+#   to the internet or the LAN. First boot was verified to work without one.
+# - The two socat proxies are the only containers on a routable network. They
+#   publish the web UI and the database on 127.0.0.1 only.
+# - admin/pass and the database passwords are the upstream sample defaults.
+#   They are acceptable only because nothing here is reachable off this machine
+#   and no real patient data may ever be loaded.
+#
+# Layout follows the official production example:
+# https://github.com/openemr/openemr/blob/master/docker/production/docker-compose.yml
+name: chartwalker
+
+services:
+  mysql:
+    image: mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed
+    command: ["mariadbd", "--character-set-server=utf8mb4"]
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    volumes:
+      - db:/var/lib/mysql
+    networks: [sandbox]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh", "--su-mysql", "--connect", "--innodb_initialized"]
+      start_period: 1m
+      start_interval: 5s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  openemr:
+    image: openemr/openemr:8.5.0@sha256:b152286eb499df12ad2367da6b6cb14cb3290b52f3f2b6d4ff3301bb191398a6
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_ROOT_PASS: root
+      MYSQL_USER: openemr
+      MYSQL_PASS: openemr
+      OE_USER: admin
+      OE_PASS: pass
+    volumes:
+      - sites:/var/www/localhost/htdocs/openemr/sites
+      - logs:/var/log
+    networks: [sandbox]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/bin/curl", "--fail", "--insecure", "--location", "--show-error", "--silent", "https://localhost/meta/health/readyz"]
+      start_period: 5m
+      start_interval: 10s
+      interval: 1m
+      timeout: 5s
+      retries: 3
+
+  web:
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    command: ["TCP-LISTEN:8300,fork,reuseaddr", "TCP:openemr:80"]
+    ports: ["127.0.0.1:8300:8300"]
+    networks: [sandbox, edge]
+    depends_on: [openemr]
+
+  dbport:
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    command: ["TCP-LISTEN:8320,fork,reuseaddr", "TCP:mysql:3306"]
+    ports: ["127.0.0.1:8320:8320"]
+    networks: [sandbox, edge]
+    depends_on: [mysql]
+
+networks:
+  sandbox:
+    internal: true
+  edge: {}
+
+volumes:
+  db: {}
+  sites: {}
+  logs: {}
