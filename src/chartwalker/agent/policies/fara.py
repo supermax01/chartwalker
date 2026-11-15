@@ -25,6 +25,7 @@ from chartwalker.agent.env import Observation
 from chartwalker.agent.policies.openai_compat import ChatClient, image_part
 
 DISPLAY = 1000
+MAX_IMAGES = 3  # screenshots kept in the conversation, as in the reference harness
 AUTHORISATION = (
     " You have my explicit permission to fill in, save and submit forms in this EHR to "
     "complete this task. When you are done, terminate with your answer."
@@ -176,7 +177,12 @@ class FaraPolicy:
     name = "fara1.5-9b"
 
     def __init__(
-        self, client: ChatClient, *, max_images: int = 3, width: int = 1280, height: int = 800
+        self,
+        client: ChatClient,
+        *,
+        max_images: int = MAX_IMAGES,
+        width: int = 1280,
+        height: int = 800,
     ):
         self.client = client
         self.max_images = max_images

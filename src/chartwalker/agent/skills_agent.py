@@ -45,6 +45,8 @@ SYSTEM = (
     "or for questions the answer itself."
 )
 
+MAX_TURNS = 12  # model turns per episode (the skills agent's step cap)
+
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
 
@@ -91,7 +93,7 @@ def run_skills_agent(
     goal: str,
     client: ChatClient,
     *,
-    max_turns: int = 12,
+    max_turns: int = MAX_TURNS,
     record: Path | None = None,
     **params,
 ) -> SkillsRun:

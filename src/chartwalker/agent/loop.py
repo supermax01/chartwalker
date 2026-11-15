@@ -74,6 +74,7 @@ class Recorder:
             "answer": run.answer,
             "reason": run.reason,
             "steps": len(run.steps),
+            "actions": run.actions,
             "usage": run.usage.__dict__,
             "dialogs": run.dialogs,
             "seconds": round(run.seconds, 1),
