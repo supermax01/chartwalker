@@ -55,7 +55,14 @@ def calibrate(make_policy) -> list[dict]:
             cx, cy = x + w / 2, y + h / 2
             hit = bool(click) and x <= click.x <= x + w and y <= click.y <= y + h
             err = math.dist((click.x, click.y), (cx, cy)) if click else None
-            rows.append({"target": label, "click": (click.x, click.y) if click else None, "hit": hit, "error_px": err})
+            rows.append(
+                {
+                    "target": label,
+                    "click": (click.x, click.y) if click else None,
+                    "hit": hit,
+                    "error_px": err,
+                }
+            )
         browser.close()
     return rows
 
@@ -68,7 +75,9 @@ def main() -> None:
     client = ChatClient(base_url=args.base_url, model=args.model)
     rows = calibrate(lambda: FaraPolicy(client))
     for r in rows:
-        print(f"{r['target']:8} click={r['click']} hit={r['hit']} error={r['error_px'] and round(r['error_px'])}px")
+        print(
+            f"{r['target']:8} click={r['click']} hit={r['hit']} error={r['error_px'] and round(r['error_px'])}px"
+        )
     hits = sum(r["hit"] for r in rows)
     print(f"{hits}/{len(rows)} hits")
 
