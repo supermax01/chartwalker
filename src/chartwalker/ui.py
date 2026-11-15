@@ -53,17 +53,30 @@ class OpenEMR:
         self.page.fill("#anySearchBox", last_name)
         self.page.keyboard.press("Enter")
         finder = self.frame("dynamic_finder.php")
-        rows = finder.locator("table tbody tr")
-        rows.first.wait_for(state="attached")
+        # Only the result list (#pt_table): the finder page also holds a hidden table
+        # of recent patients whose rows would match a bare `table tbody tr`. A result
+        # row must contain the name (and DOB), so the placeholder row shown while the
+        # DataTable loads never matches.
+        rows = finder.locator("#pt_table tbody tr").filter(has_text=last_name)
         if dob:
             rows = rows.filter(has_text=dob)
+        rows.first.wait_for(state="attached")
         # If the finder tab already existed, the search reloads it in the background:
         # bring it to the front (clicking an active tab is harmless).
         tab = self.page.get_by_text("Patient Finder", exact=True)
         if tab.count():
             tab.first.click()
-        rows.first.wait_for(state="visible")
-        rows.first.locator("a").first.click()
+        # The DataTable can redraw between resolving the row and clicking it, which
+        # detaches the link; retry on a fresh row.
+        for attempt in range(3):
+            try:
+                rows.first.wait_for(state="visible")
+                rows.first.locator("a").first.click(timeout=5000)
+                break
+            except PlaywrightError:
+                if attempt == 2:
+                    raise
+                self.page.wait_for_timeout(300)
         dash = self.frame("demographics.php")
         dash.wait_for_load_state()
         return dash
