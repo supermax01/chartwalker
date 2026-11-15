@@ -10,6 +10,9 @@ dependencies = [
     "pymysql>=1.1",
 ]
 
+[project.scripts]
+chartwalker = "chartwalker.cli:main"
+
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]
 

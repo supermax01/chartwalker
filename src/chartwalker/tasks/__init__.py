@@ -1,0 +1,16 @@
+"""Task registry."""
+
+from chartwalker.tasks.base import Actor, Patient, Task
+from chartwalker.tasks.starter import TASKS
+
+BY_ID = {t.id: t for t in TASKS}
+
+
+def get(task_id: str) -> Task:
+    try:
+        return BY_ID[task_id]
+    except KeyError:
+        raise KeyError(f"unknown task {task_id!r}; known: {', '.join(BY_ID)}") from None
+
+
+__all__ = ["BY_ID", "TASKS", "Actor", "Patient", "Task", "get"]
