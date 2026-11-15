@@ -34,6 +34,7 @@ class Observation:
     step: int
     dialog: str | None = None  # "confirm: Delete this issue?" when a dialog is showing
     note: str = ""  # harness messages, e.g. an action error
+    executed: int | None = None  # how many actions of the previous decision ran before an error
 
     @property
     def size(self) -> tuple[int, int]:
@@ -118,9 +119,11 @@ class BrowserEnv:
 
     # -- observation -----------------------------------------------------------------
 
-    def observe(self, note: str = "") -> Observation:
+    def observe(self, note: str = "", executed: int | None = None) -> Observation:
         self.last_png = self.page.screenshot()
-        return Observation(screenshot=self.last_png, step=self.step_count, note=note)
+        return Observation(
+            screenshot=self.last_png, step=self.step_count, note=note, executed=executed
+        )
 
     # -- actions ---------------------------------------------------------------------
 

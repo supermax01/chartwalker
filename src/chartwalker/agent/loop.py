@@ -120,14 +120,16 @@ def run_agent(
 
     env.dialog_decider = decide_dialog
     note = ""
+    executed: int | None = None
     try:
         while len(run.steps) < max_steps:
-            obs = env.observe(note)
+            obs = env.observe(note, executed)
             d = policy.act(obs)
             note = ""
             error = ""
             terminal = None
-            for act in d.actions:
+            executed = 0
+            for i, act in enumerate(d.actions):
                 if isinstance(act, A.TERMINAL):
                     terminal = act
                     break
@@ -135,6 +137,7 @@ def run_agent(
                 if error:
                     note = f"The last action failed: {error}"
                     break
+                executed = i + 1
             record(obs, d, error)
             if isinstance(terminal, A.Done):
                 run.status, run.answer = "done", terminal.answer
