@@ -4,9 +4,9 @@
 briefs). Then `README.md` and `docs/`.
 
 Standing rules from the owner:
-- **Fable 5.2 does the work** ("Assign the entire work to Fable from now on. Let it
-  work."). Hand off to a Fable agent with a complete brief; don't edit the repo in
-  parallel with it.
+- **One Fable, and Opus writes the code** (owner, 2026-11-15). The Fable 5.2 session
+  plans, briefs, runs commands, reviews and writes docs. Never start a second Fable
+  agent. All code writing goes to an Opus 5.5 agent at extra-high effort, one at a time.
 - **Python only**; no TypeScript-first components.
 - The GitHub repo `supermax01/chartwalker` stays **private**.
 - **Don't touch `~/Developer/clinical-frontier-portfolio`** (pushing it deploys the

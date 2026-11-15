@@ -6,9 +6,12 @@ first, then `README.md`, `docs/roadmap.md`, `docs/grading.md`, `docs/agents.md` 
 
 ## How the owner wants the work done
 
-- **Fable 5.2 does the work.** The latest instruction was "Assign the entire work to
-  Fable from now on. Let it work." The main session hands off to a Fable agent with a
-  complete brief, relays reports to it, and does not edit the repo in parallel.
+- **One Fable, and Opus writes the code** (owner, 2026-11-15: "do not use like
+  multiple Fable agents", "Always a single one. All the code writing part always
+  assign it to Opus 5.5"). The Fable 5.2 session plans, briefs, runs commands, reviews
+  and writes docs. It never starts a second Fable agent. Code writing goes to an Opus
+  5.5 agent at extra-high effort, one at a time. This replaces the earlier "Assign
+  the entire work to Fable".
 - **Python only.** No TypeScript-first components; the owner expects Python adoption.
 - **The GitHub repo is private** (`gh repo view supermax01/chartwalker`). Keep it private
   unless the owner says otherwise.
