@@ -1,6 +1,6 @@
 # Chartwalker sandbox: OpenEMR 8.5.0 + MariaDB 12.3.3, synthetic data only.
 #
-# - Images are pinned by digest (linux/arm64 variants pulled 2026-11-14).
+# - Images are pinned by their multi-arch index digests (amd64 and arm64), 2026-11-14.
 # - `sandbox` is an internal Docker network: OpenEMR and MariaDB have no route
 #   to the internet or the LAN. First boot was verified to work without one.
 # - The two socat proxies are the only containers on a routable network. They

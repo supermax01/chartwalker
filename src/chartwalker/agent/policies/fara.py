@@ -5,8 +5,9 @@ Fara emits a thought followed by
 with coordinates normalised to a 1000x1000 display. The system prompt, action
 space and loop conventions (task with the first screenshot, "Here is the next
 screenshot" turns, last 3 screenshots kept, temperature 0) follow the reference
-harness, https://github.com/microsoft/fara (MIT; prompt text from
-src/fara/agents/fara/_prompts.py and fara15_agent.py).
+harness, https://github.com/microsoft/fara, Copyright (c) 2025 Microsoft,
+MIT License (full text: LICENSES/fara-MIT.txt). Prompt text is adapted from
+src/fara/agents/fara/_prompts.py and fara15_agent.py.
 
 Fara is trained to stop before irreversible actions unless authorised, so the
 harness appends one explicit authorisation sentence to every task (documented in

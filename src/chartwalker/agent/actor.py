@@ -20,7 +20,7 @@ def agent_actor(
     task: Task,
     make_policy: Callable[[OpenEMR], Policy],
     *,
-    max_steps: int = 40,
+    max_steps: int = 30,
     record_dir: Path | None = None,
 ):
     """An episode actor that runs `make_policy(ui)` on the task's goal.

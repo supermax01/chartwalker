@@ -57,8 +57,8 @@ def book_appointment(
     provider: str,
     date: str,
     time: str,
-    duration_minutes: int = 15,
-    category: str = "Office Visit",
+    duration_minutes: int,
+    category: str,
     dob: str | None = None,
 ) -> str:
     """Book an appointment. date YYYY-MM-DD, time HH:MM (24-hour); provider by

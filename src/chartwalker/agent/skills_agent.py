@@ -28,7 +28,7 @@ SKILLS: list[Callable] = [
     issues.add_problem, issues.resolve_problem, issues.add_allergy, issues.add_medication, issues.end_medication,
     clinical.read_lab_results, clinical.sign_pending_results, clinical.create_encounter, clinical.record_vitals,
     clinical.add_soap_note, clinical.list_allergies, clinical.list_medications, clinical.list_problems,
-    clinical.list_visits,
+    clinical.list_visits, clinical.list_immunizations,
     calendar.book_appointment, calendar.cancel_appointment, calendar.reschedule_appointment,
     calendar.list_appointments,
     messaging.send_message, messaging.create_recall, messaging.add_office_note,

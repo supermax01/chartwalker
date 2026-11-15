@@ -16,6 +16,8 @@ chartwalker = "chartwalker.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]
+# Hosted adapters (Claude computer use): uv sync --group hosted
+hosted = ["anthropic>=2.8"]
 
 [build-system]
 requires = ["hatchling"]

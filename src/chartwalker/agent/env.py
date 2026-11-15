@@ -115,6 +115,13 @@ class BrowserEnv:
         self.last_png: bytes | None = None
         self.dialogs: list[dict] = []  # every dialog seen, with the decision
         self.dialog_decider: Callable[[Observation], list[A.Action]] | None = None
+        # Set by the agent loop: how many actions of the current batch have run.
+        self.batch_done = 0
+        # Set when a dialog opens during an action; the loop then abandons the rest
+        # of the batch (the policy was told those actions did not run).
+        self.dialog_interrupted = False
+        # A Done/Fail given while answering a dialog ends the run.
+        self.terminal: A.Action | None = None
         page.on("dialog", self._on_dialog)
 
     # -- observation -----------------------------------------------------------------
@@ -183,14 +190,16 @@ class BrowserEnv:
             record["decision"] = "accept (auto)"
             self.dialogs.append(record)
             return
+        self.dialog_interrupted = True
         obs = Observation(
             screenshot=draw_dialog(self.last_png, dialog.type, dialog.message),
             step=self.step_count,
             dialog=f"{dialog.type}: {dialog.message}",
             note="A browser dialog is open. Click OK or Cancel (or press Enter or Escape).",
+            executed=self.batch_done + 1,  # the action that opened the dialog did run
         )
         typed = ""
-        decision = "accept (default)"
+        decision = "dismiss (no answer)"  # the safe default for an undecided dialog
         for _ in range(3):  # allow typing before the confirming action
             acts = self.dialog_decider(obs)
             for act in acts:
@@ -206,11 +215,18 @@ class BrowserEnv:
                     case A.Key(k) if k.lower() in ("enter", "return"):
                         decision = "accept"
                     case A.Done() | A.Fail():
-                        decision = "dismiss"
+                        decision, self.terminal = "dismiss", act
                 if decision in ("accept", "dismiss"):
                     break
             if decision in ("accept", "dismiss"):
                 break
+            obs = Observation(  # later turns: the dialog is still open, nothing else ran
+                screenshot=obs.screenshot,
+                step=self.step_count,
+                dialog=obs.dialog,
+                note=obs.note,
+                executed=None,
+            )
         if decision.startswith("accept"):
             dialog.accept(typed) if dialog.type == "prompt" else dialog.accept()
         else:

@@ -130,3 +130,53 @@ def test_run_agent_stops_at_step_limit(page):
     env = BrowserEnv(page, settle_ms=10)
     run = run_agent(ScriptedPolicy([A.Wait(0)] * 10), env, "spin", max_steps=3)
     assert run.status == "max_steps" and len(run.steps) == 3
+
+
+class BatchThenDone:
+    """Sends one batch whose first action opens a confirm dialog, answers the dialog
+    with Enter, then finishes. Records the observations it saw."""
+
+    name = "batch"
+
+    def __init__(self):
+        self.seen = []
+
+    def reset(self, goal, width, height):
+        self.turn = 0
+
+    def act(self, obs):
+        self.seen.append(obs)
+        if obs.dialog:
+            return A.Decision([A.Key("Enter")])
+        self.turn += 1
+        if self.turn == 1:  # Delete (confirm dialog), then type and save: must not run
+            return A.Decision(
+                [A.Click(360, 220), A.Click(200, 115), A.Type("x"), A.Click(160, 220)]
+            )
+        return A.Decision([A.Done()])
+
+
+def test_dialog_mid_batch_abandons_the_rest_of_the_batch(page):
+    env = BrowserEnv(page, settle_ms=50)
+    policy = BatchThenDone()
+    run = run_agent(policy, env, "demo")
+    assert run.status == "done"
+    assert page.evaluate("document.body.dataset.deleted") == "true"  # dialog accepted
+    assert page.evaluate("document.body.dataset.saved") is None  # rest of batch skipped
+    dialog_obs = next(o for o in policy.seen if o.dialog)
+    assert dialog_obs.executed == 1  # the click that opened it ran; nothing after it
+    assert policy.seen[-1].executed is None  # the dialog answer itself fully ran
+    assert run.actions == 1
+
+
+def test_done_inside_a_dialog_ends_the_run(page):
+    class Quitter(BatchThenDone):
+        def act(self, obs):
+            if obs.dialog:
+                return A.Decision([A.Done("stopping")])
+            return A.Decision([A.Click(360, 220)])
+
+    env = BrowserEnv(page, settle_ms=50)
+    run = run_agent(Quitter(), env, "demo", max_steps=5)
+    assert run.status == "done" and run.answer == "stopping"
+    assert page.evaluate("document.body.dataset.deleted") == "false"  # dismissed

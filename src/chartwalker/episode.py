@@ -60,6 +60,7 @@ def run(
         result.agent = {
             "status": run.status,
             "steps": len(run.steps),
+            "actions": getattr(run, "actions", len(run.steps)),
             "usd": round(run.usage.usd, 4),
             "dialogs": len(run.dialogs),
             "reason": run.reason,

@@ -19,7 +19,7 @@ src=cache/cohort/ccda
 n_files=$(ls "$src"/*.xml | wc -l | tr -d ' ')
 
 existing=$(docker exec "$db" mariadb -uroot -proot openemr -N -e "select count(*) from patient_data")
-[[ $existing -eq 0 ]] || { echo "FAIL: patient_data already has $existing rows (import into a fresh install)" >&2; exit 1; }
+[[ $existing -eq 0 ]] || { echo "FAIL: patient_data already has $existing rows; start from a fresh install (make clean-sandbox && make sandbox)" >&2; exit 1; }
 
 docker exec "$oe" rm -rf /tmp/chartwalker-ccda
 docker cp "$src" "$oe:/tmp/chartwalker-ccda"

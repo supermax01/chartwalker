@@ -142,6 +142,24 @@ def list_problems(ui: OpenEMR, patient: str, dob: str | None = None) -> str:
     return _card_text(ui, patient, dob, "Medical Problems")
 
 
+def list_immunizations(ui: OpenEMR, patient: str, dob: str | None = None) -> str:
+    """The patient's immunization history (newest first), from Dashboard > Immunizations:
+    one 'YYYY-MM-DD vaccine' line per dose."""
+    import re
+
+    chart = open_chart(ui, patient, dob)
+    f = ui.goto(chart, "/interface/patient_file/summary/immunizations.php")
+    rows = []
+    for row in f.locator("table tr").all():
+        text = " ".join(c.strip() for c in row.locator("td").all_inner_texts() if c.strip())
+        m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+        vaccine = text[: m.start()].strip() if m else ""
+        if m and vaccine:  # detail rows start with the date; vaccine rows with its name
+            rows.append((m.group(1), vaccine[:80]))
+    rows = sorted(set(rows), reverse=True)
+    return "\n".join(f"{d} {v}" for d, v in rows) if rows else "no immunizations"
+
+
 def list_visits(ui: OpenEMR, patient: str, dob: str | None = None) -> str:
     """The patient's visit history (most recent first), from Visit History."""
     chart = open_chart(ui, patient, dob)

@@ -69,7 +69,7 @@ def create_recall(
     patient: str,
     date: str,
     reason: str,
-    provider: str = "Lindqvist",
+    provider: str,
     dob: str | None = None,
 ) -> str:
     """Create a recall (Recalls > New Recall) for `date` (YYYY-MM-DD) with a reason."""

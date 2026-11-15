@@ -45,6 +45,7 @@ class AgentRun:
     usage: A.Usage = field(default_factory=A.Usage)
     dialogs: list[dict] = field(default_factory=list)
     seconds: float = 0.0
+    actions: int = 0  # actions executed (a step can batch several)
 
 
 class Recorder:
@@ -85,7 +86,7 @@ def run_agent(
     env: BrowserEnv,
     goal: str,
     *,
-    max_steps: int = 40,
+    max_steps: int = 30,
     recorder: Recorder | None = None,
 ) -> AgentRun:
     t0 = time.monotonic()
@@ -125,20 +126,27 @@ def run_agent(
         while len(run.steps) < max_steps:
             obs = env.observe(note, executed)
             d = policy.act(obs)
-            note = ""
-            error = ""
-            terminal = None
+            note, error, terminal = "", "", None
             executed = 0
+            env.dialog_interrupted = False
             for i, act in enumerate(d.actions):
                 if isinstance(act, A.TERMINAL):
                     terminal = act
                     break
+                env.batch_done = i
                 error = env.execute(act)
+                run.actions += 0 if error else 1
                 if error:
                     note = f"The last action failed: {error}"
                     break
                 executed = i + 1
+                if env.dialog_interrupted:
+                    # The policy answered a dialog mid-batch and was told the rest of
+                    # this batch did not run; its newest decision was the dialog answer.
+                    executed = None
+                    break
             record(obs, d, error)
+            terminal = terminal or env.terminal
             if isinstance(terminal, A.Done):
                 run.status, run.answer = "done", terminal.answer
                 break
