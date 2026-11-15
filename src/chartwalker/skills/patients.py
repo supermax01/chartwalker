@@ -50,8 +50,9 @@ def register_patient(
                 ).first.click()
         if sandbox.query("select max(pid) m from patient_data")[0]["m"] != before:
             break
-    p = find_patient(f"{first_name} {last_name}", dob)
-    return f"registered {p['fname']} {p['lname']} (DOB {p['DOB']})"
+    if sandbox.query("select max(pid) m from patient_data")[0]["m"] == before:
+        raise SkillError("the patient was not created")
+    return f"registered {first_name} {last_name} (DOB {dob})"
 
 
 def update_contact(
@@ -65,9 +66,11 @@ def update_contact(
     p = find_patient(patient, dob)
     chart = open_chart(ui, patient, dob)
     f = ui.goto(chart, "/interface/patient_file/summary/demographics_full.php")
+    if not f.locator("#form_phone_home").is_visible():
+        f.get_by_text("Contact", exact=True).first.click()  # expand the Contact section
     if home_phone is not None:
         f.fill("#form_phone_home", home_phone)
     if email is not None:
         f.fill("#form_email", email)
-    ui.submit(f, f.locator("#submit_btn, button[name=submit_btn], button:has-text('Save')").first)
+    ui.submit(f, f.locator("#submit_btn"))
     return f"updated contact details for {p['fname']} {p['lname']}"
