@@ -32,3 +32,15 @@ def test_login_and_open_chart():
 def test_refuses_non_local_url():
     with pytest.raises(RuntimeError):
         sandbox.assert_local("https://demo.openemr.io")
+
+
+def test_browser_cannot_reach_the_internet():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=sandbox.BROWSER_ARGS)
+        page = browser.new_page()
+        with pytest.raises(Exception):  # noqa: B017 - any network error is the point
+            page.goto("https://example.com", timeout=10_000)
+        local = browser.new_page()  # the failed page is busy showing Chrome's error page
+        local.goto(sandbox.BASE_URL + "/interface/login/login.php?site=default")
+        assert local.locator("#authUser").count() == 1
+        browser.close()

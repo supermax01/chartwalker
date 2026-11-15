@@ -34,10 +34,11 @@ def run(
 ) -> Result:
     t0 = time.monotonic()
     sandbox.reset()
+    task.setup()
     before = state.capture(task.watched)
     answer = None
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless)
+        browser = p.chromium.launch(headless=headless, args=sandbox.BROWSER_ARGS)
         page = browser.new_page(viewport=VIEWPORT)
         # Scripted actors accept native confirm()/alert() dialogs. Agent actors
         # answer them through their policy (they are not in screenshots).

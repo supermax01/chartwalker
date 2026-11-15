@@ -38,6 +38,13 @@ class OpenEMR:
 
     # -- navigation -----------------------------------------------------------------
 
+    def ensure_shell(self) -> None:
+        """Make sure the tab shell is loaded; log in again if a form's script reset
+        the window to the login page."""
+        if "/interface/main/tabs/main.php" in self.page.url:
+            return
+        sandbox.login(self.page, self.base)
+
     def open_patient(self, last_name: str, dob: str | None = None) -> Frame:
         """Find a patient with the top search box and open their dashboard.
 
@@ -47,9 +54,15 @@ class OpenEMR:
         self.page.keyboard.press("Enter")
         finder = self.frame("dynamic_finder.php")
         rows = finder.locator("table tbody tr")
-        rows.first.wait_for()
+        rows.first.wait_for(state="attached")
         if dob:
             rows = rows.filter(has_text=dob)
+        # If the finder tab already existed, the search reloads it in the background:
+        # bring it to the front (clicking an active tab is harmless).
+        tab = self.page.get_by_text("Patient Finder", exact=True)
+        if tab.count():
+            tab.first.click()
+        rows.first.wait_for(state="visible")
         rows.first.locator("a").first.click()
         dash = self.frame("demographics.php")
         dash.wait_for_load_state()
