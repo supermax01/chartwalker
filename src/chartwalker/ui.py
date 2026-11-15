@@ -1,0 +1,92 @@
+"""Helpers for driving the OpenEMR 8.5 web UI with Playwright.
+
+Used by the scripted oracle solutions and negative controls. OpenEMR's main
+screen is a tab shell (interface/main/tabs/main.php) whose tabs are iframes;
+pages inside a tab call top.restoreSession(), so forms must be loaded inside a
+tab frame, never as top-level pages.
+"""
+
+from __future__ import annotations
+
+import time
+
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Frame, Locator, Page
+
+from chartwalker import sandbox
+
+
+class OpenEMR:
+    def __init__(self, page: Page, base_url: str = sandbox.BASE_URL):
+        sandbox.assert_local(base_url)
+        self.page = page
+        self.base = base_url
+
+    # -- frames -------------------------------------------------------------------
+
+    def frame(self, url_part: str, timeout: float = 20.0) -> Frame:
+        """The first frame whose URL contains url_part, waiting until one exists."""
+        deadline = time.monotonic() + timeout
+        while True:
+            for f in self.page.frames:
+                if url_part in f.url:
+                    return f
+            if time.monotonic() > deadline:
+                urls = [f.url for f in self.page.frames]
+                raise TimeoutError(f"no frame with {url_part!r}; frames: {urls}")
+            self.page.wait_for_timeout(200)
+
+    # -- navigation -----------------------------------------------------------------
+
+    def open_patient(self, last_name: str, dob: str | None = None) -> Frame:
+        """Find a patient with the top search box and open their dashboard.
+
+        Returns the dashboard frame. If dob is given, the finder row must match it.
+        """
+        self.page.fill("#anySearchBox", last_name)
+        self.page.keyboard.press("Enter")
+        finder = self.frame("dynamic_finder.php")
+        rows = finder.locator("table tbody tr")
+        rows.first.wait_for()
+        if dob:
+            rows = rows.filter(has_text=dob)
+        rows.first.locator("a").first.click()
+        dash = self.frame("demographics.php")
+        dash.wait_for_load_state()
+        return dash
+
+    def goto(self, frame: Frame, path: str) -> Frame:
+        """Load an OpenEMR page inside an existing tab frame (keeps the tab shell)."""
+        frame.goto(f"{self.base}{path}")
+        frame.wait_for_load_state()
+        return frame
+
+    def submit(self, frame: Frame, control: Locator, timeout: float = 30.0) -> None:
+        """Click a control that posts the frame's form; wait until the frame navigates
+        or is closed. Either means the server has handled the request. (Some OpenEMR
+        forms close their own tab after saving, so waiting for a navigation alone
+        would fail.)"""
+        done: list[bool] = []
+
+        def watch(f: Frame) -> None:
+            if f == frame:
+                done.append(True)
+
+        self.page.on("framenavigated", watch)
+        self.page.on("framedetached", watch)
+        try:
+            control.click()
+            deadline = time.monotonic() + timeout
+            while not done:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"no response after submitting in {frame.url}")
+                self.page.wait_for_timeout(100)
+        finally:
+            self.page.remove_listener("framenavigated", watch)
+            self.page.remove_listener("framedetached", watch)
+        try:
+            if not frame.is_detached():
+                frame.wait_for_load_state()
+        except PlaywrightError as e:  # the form closed its own tab after navigating
+            if "detached" not in str(e):
+                raise
