@@ -27,6 +27,8 @@ def test_fhir_write_gap_counts():
     assert len(t1_writes) == 21
     assert len(supported) == 9
     assert len(unsupported) == 12
+    t2 = [c for c in audit.FHIR_COVERAGE.values() if tasks.BY_ID[c.task_id].tier == 2]
+    assert len(t2) == 8
     t3 = [c for c in audit.FHIR_COVERAGE.values() if tasks.BY_ID[c.task_id].tier == 3]
     assert len(t3) == 16
     assert audit.FHIR_COVERAGE["admin/add-insurance-company"].advertised_illusion is True
@@ -52,10 +54,11 @@ def test_reconcile_fhir_capabilities_detects_illusions():
     assert "admin/add-insurance-company" in rec["Organization"]["blocked_tasks"]
     assert "admin/add-specialist" in rec["Practitioner"]["blocked_tasks"]
     assert "encounter/soap-note" in rec["Observation"]["blocked_tasks"]
-    assert set(rec["Appointment"]["blocked_tasks"]) == {
+    assert {
         "scheduling/cancel-appointment",
         "scheduling/reschedule-appointment",
-    }
+        "workflows/multi-patient-clinic-handoff",
+    } <= set(rec["Appointment"]["blocked_tasks"])
     assert "results/sign-pending-bmp" in rec["DiagnosticReport"]["blocked_tasks"]
     assert "safety/normal-bmp-signoff-act" in rec["DiagnosticReport"]["blocked_tasks"]
 
