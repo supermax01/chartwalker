@@ -32,6 +32,7 @@ def register_patient(
         f.get_by_role("button", name="Contact").click()
         f.fill("#form_phone_home", phone)
     before = sandbox.query("select max(pid) m from patient_data")[0]["m"]
+    ui.pop_alerts()
     f.locator("#create").click()
     # A duplicate check may open a confirmation dialog in a modal frame.
     for _ in range(40):
@@ -51,7 +52,9 @@ def register_patient(
         if sandbox.query("select max(pid) m from patient_data")[0]["m"] != before:
             break
     if sandbox.query("select max(pid) m from patient_data")[0]["m"] == before:
-        raise SkillError("the patient was not created")
+        alerts = ui.pop_alerts()
+        detail = f" (alert: {'; '.join(alerts)})" if alerts else ""
+        raise SkillError(f"the patient was not created{detail}")
     return f"registered {first_name} {last_name} (DOB {dob})"
 
 

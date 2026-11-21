@@ -8,6 +8,7 @@ tab frame, never as top-level pages.
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 from playwright.sync_api import Error as PlaywrightError
@@ -86,6 +87,8 @@ class OpenEMR:
                 self.page.wait_for_timeout(300)
         dash = self.frame("demographics.php")
         dash.wait_for_load_state()
+        with contextlib.suppress(PlaywrightError):
+            dash.get_by_text(last_name).first.wait_for(state="visible", timeout=5000)
         return dash
 
     def goto(self, frame: Frame, path: str) -> Frame:

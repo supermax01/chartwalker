@@ -99,13 +99,16 @@ def create_recall(
     f.select_option("#new_provider", str(prov[0]["id"]))
     f.select_option("#new_facility", "3")  # the clinic; not always prefilled
     before = sandbox.query("select count(*) n from medex_recalls")[0]["n"]
+    ui.pop_alerts()
     f.locator("#add_new").click()
     for _ in range(40):  # saved over AJAX; wait for the row
         ui.page.wait_for_timeout(250)
         if sandbox.query("select count(*) n from medex_recalls")[0]["n"] != before:
             break
     else:
-        raise SkillError("the recall was not saved")
+        alerts = ui.pop_alerts()
+        detail = f" (alert: {'; '.join(alerts)})" if alerts else ""
+        raise SkillError(f"the recall was not saved{detail}")
     return f"created a recall for {patient} on {date}: {reason}"
 
 

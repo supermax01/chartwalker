@@ -318,6 +318,15 @@ def compare(before: State, after: State) -> Diff:
     )
 
 
+def diff_against_golden(table: str) -> TableDiff:
+    """Row-level diff of `openemr.<table>` against `openemr_golden.<table>`."""
+    with sandbox.db_snapshot() as conn, conn.cursor() as cur:
+        cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT")
+        before = _cur_query(cur, f"select * from `openemr_golden`.`{table}`")
+        after = _cur_query(cur, f"select * from `openemr`.`{table}`")
+    return _diff_row_lists(before, after)
+
+
 def patient_of(table: str, row: dict) -> int | None:
     """The pid a row belongs to, or None if the table is not patient-scoped."""
     if table == "contact":

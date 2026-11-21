@@ -35,7 +35,11 @@ def run(
     t0 = time.monotonic()
     with sandbox.sandbox_lock():
         sandbox.reset()
-        sandbox.verify_golden_checksums(state.capture_checksums(), state.NOISE_TABLES)
+        try:
+            sandbox.verify_golden_checksums(state.capture_checksums(), state.NOISE_TABLES)
+        except RuntimeError:
+            sandbox.reset(full=True)
+            sandbox.verify_golden_checksums(state.capture_checksums(), state.NOISE_TABLES)
         task.setup()
         before = state.capture(task.watched, task.incidental)
         answer = None
