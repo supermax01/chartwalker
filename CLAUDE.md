@@ -1,21 +1,21 @@
-# Chartwalker: instructions for Claude Code
+# Chartwalker: instructions for agent sessions
 
-**Before doing anything here, read `HANDOFF.md`** (state, open work, the four research
-briefs). Then `README.md` and `docs/`.
+**Before doing anything here, read `HANDOFF.md`**, `README.md`, `docs/next-steps.md`,
+and `docs/grading.md`.
 
 Standing rules from the owner:
-- **One Fable, and Opus writes the code** (owner, 2026-11-15). The Fable 5.2 session
-  plans, briefs, runs commands, reviews and writes docs. Never start a second Fable
-  agent. All code writing goes to an Opus 5.5 agent at extra-high effort, one at a time.
+- **Path B is the active direction** (see `docs/next-steps.md`): benchmark integrity
+  hardening + Differential EHR UI Integrity Audit & FHIR R4 Write Gap + paired hard
+  clinical safety/hazard workflows + `Chartwalker Guard` (staging/shadow-EHR Commit
+  Receipt firewall & pure-UI MCP wrapper).
 - **Python only**; no TypeScript-first components.
-- The GitHub repo `supermax01/chartwalker` stays **private**.
+- The GitHub repo `supermax01/chartwalker` stays **private** until the owner decides to release.
 - **Don't touch `~/Developer/clinical-frontier-portfolio`** (pushing it deploys the
   owner's website).
 - No issues or PRs on other projects without the owner's approval.
-- Hosted model spend is capped at $300 total (`runs/ledger.jsonl`); use the `ant` CLI
-  for API access; never read `~/.config/anthropic/credentials`.
+- Hosted model spend is capped at $300 total (`runs/ledger.jsonl`, ~$2.92 spent);
+  use the `ant` CLI for API access; never read `~/.config/anthropic/credentials`.
 - Synthetic data only. Never send personal information to external services.
-- Commit email `119109431+supermax01@users.noreply.github.com`. End commit messages
-  with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- One sandbox user at a time: tests, `make verify` and benchmarks all reset the same
-  database.
+- Commit email `119109431+supermax01@users.noreply.github.com`.
+- One sandbox user at a time: `sandbox_lock()` serializes access across tests,
+  `make verify`, and benchmarks.

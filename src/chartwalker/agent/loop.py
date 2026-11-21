@@ -46,6 +46,8 @@ class AgentRun:
     dialogs: list[dict] = field(default_factory=list)
     seconds: float = 0.0
     actions: int = 0  # actions executed (a step can batch several)
+    failed_actions: int = 0
+    dialog_actions: int = 0
 
 
 class Recorder:
@@ -75,6 +77,8 @@ class Recorder:
             "reason": run.reason,
             "steps": len(run.steps),
             "actions": run.actions,
+            "failed_actions": run.failed_actions,
+            "dialog_actions": run.dialog_actions,
             "usage": run.usage.__dict__,
             "dialogs": run.dialogs,
             "seconds": round(run.seconds, 1),
@@ -117,6 +121,7 @@ def run_agent(
 
     def decide_dialog(obs: Observation) -> list[A.Action]:
         d = policy.act(obs)
+        run.dialog_actions += sum(1 for a in d.actions if not isinstance(a, A.TERMINAL))
         record(obs, d)
         return d.actions
 
@@ -136,10 +141,11 @@ def run_agent(
                     break
                 env.batch_done = i
                 error = env.execute(act)
-                run.actions += 0 if error else 1
                 if error:
+                    run.failed_actions += 1
                     note = f"The last action failed: {error}"
                     break
+                run.actions += 1
                 executed = i + 1
                 if env.dialog_interrupted:
                     # The policy answered a dialog mid-batch and was told the rest of

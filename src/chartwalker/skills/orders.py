@@ -59,7 +59,8 @@ def record_immunization(
     dob: str | None = None,
 ) -> str:
     """Record an administered vaccine (Dashboard > Immunizations). cvx_code is the
-    CDC CVX code, e.g. 140 for seasonal influenza (injectable, preservative free)."""
+    CDC CVX code, e.g. 140 for seasonal influenza (injectable, preservative free).
+    Omit date (or pass null) to record today's date; pass YYYY-MM-DD only for a past date."""
     chart = open_chart(ui, patient, dob)
     f = ui.goto(chart, "/interface/patient_file/summary/immunizations.php")
     f.fill("#cvx_code", cvx_code)

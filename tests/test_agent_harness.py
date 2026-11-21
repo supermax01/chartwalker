@@ -167,6 +167,15 @@ def test_dialog_mid_batch_abandons_the_rest_of_the_batch(page):
     assert dialog_obs.executed == 1  # the click that opened it ran; nothing after it
     assert policy.seen[-1].executed is None  # the dialog answer itself fully ran
     assert run.actions == 1
+    assert run.dialog_actions == 1
+    assert run.failed_actions == 0
+
+
+def test_run_agent_records_failed_actions_separately(page):
+    env = BrowserEnv(page, settle_ms=50)
+    run = run_agent(ScriptedPolicy([A.Click(5000, 10)]), env, "oob", max_steps=2)
+    assert run.actions == 0
+    assert run.failed_actions >= 1
 
 
 def test_done_inside_a_dialog_ends_the_run(page):

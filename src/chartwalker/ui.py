@@ -21,6 +21,13 @@ class OpenEMR:
         sandbox.assert_local(base_url)
         self.page = page
         self.base = base_url
+        self.dialogs: list[tuple[str, str]] = []
+
+    def pop_alerts(self) -> list[str]:
+        """Return and clear native alert messages observed by the scripted handler."""
+        alerts = [msg for kind, msg in self.dialogs if kind == "alert"]
+        self.dialogs = [(kind, msg) for kind, msg in self.dialogs if kind != "alert"]
+        return alerts
 
     # -- frames -------------------------------------------------------------------
 

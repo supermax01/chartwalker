@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import inspect
 import json
+import socket
 import time
+import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -81,11 +83,18 @@ BY_NAME = {f.__name__: f for f in SKILLS}
 
 @dataclass
 class SkillsRun:
-    status: str = "max_turns"  # done | max_turns | error
+    status: str = "max_turns"  # done | max_turns | timeout | error
     answer: str | None = None
     calls: list[dict] = field(default_factory=list)
     seconds: float = 0.0
     reason: str = ""
+
+
+def _is_timeout(exc: Exception) -> bool:
+    return isinstance(exc, (TimeoutError, socket.timeout)) or (
+        isinstance(exc, urllib.error.URLError)
+        and isinstance(exc.reason, (TimeoutError, socket.timeout))
+    )
 
 
 def run_skills_agent(
@@ -134,7 +143,8 @@ def run_skills_agent(
                     {"role": "tool", "tool_call_id": call.get("id", name), "content": result}
                 )
     except Exception as e:  # noqa: BLE001 - a server failure ends the run, recorded
-        run.status, run.reason = "error", f"{type(e).__name__}: {e}"
+        run.status = "timeout" if _is_timeout(e) else "error"
+        run.reason = f"{type(e).__name__}: {e}"
     run.seconds = time.monotonic() - t0
     if record:
         record.mkdir(parents=True, exist_ok=True)

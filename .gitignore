@@ -53,9 +53,10 @@ htmlcov/
 .DS_Store
 
 # Chartwalker local artefacts: Synthea jar and generated C-CDA files, database
-# snapshots, run outputs. All synthetic, all reproducible from scripts/.
+# snapshots, research memos, run outputs. All synthetic, all reproducible from scripts/.
 /cache/
 /snapshots/
+/research/
 /out/
 .env
 
