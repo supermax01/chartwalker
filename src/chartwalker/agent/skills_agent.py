@@ -54,7 +54,10 @@ _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
 def tool_schema(fn: Callable) -> dict:
     sig = inspect.signature(fn)
-    hints = inspect.get_annotations(fn, eval_str=True)
+    try:
+        hints = inspect.get_annotations(fn, eval_str=True)
+    except NameError:
+        hints = inspect.get_annotations(fn, eval_str=False)
     props, required = {}, []
     for name, param in sig.parameters.items():
         if name == "ui":
@@ -102,10 +105,13 @@ def run_skills_agent(
     goal: str,
     client: ChatClient,
     *,
+    skills: list[Callable] | None = None,
     max_turns: int = MAX_TURNS,
     record: Path | None = None,
     **params,
 ) -> SkillsRun:
+    tools = [tool_schema(f) for f in skills] if skills is not None else TOOLS
+    by_name = {f.__name__: f for f in skills} if skills is not None else BY_NAME
     run = SkillsRun()
     t0 = time.monotonic()
     messages: list[dict] = [
@@ -114,7 +120,7 @@ def run_skills_agent(
     ]
     try:
         for _ in range(max_turns):
-            msg, _secs = client.complete(messages, tools=TOOLS, tool_choice="auto", **params)
+            msg, _secs = client.complete(messages, tools=tools, tool_choice="auto", **params)
             calls = msg.get("tool_calls") or []
             messages.append(
                 {"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls}
@@ -128,7 +134,7 @@ def run_skills_agent(
                 name = call["function"]["name"]
                 try:
                     args = json.loads(call["function"].get("arguments") or "{}")
-                    fn = BY_NAME[name]
+                    fn = by_name[name]
                     result = str(fn(ui, **args))
                 except SkillError as e:
                     result = f"error: {e}"
@@ -152,7 +158,14 @@ def run_skills_agent(
     return run
 
 
-def skills_actor(task, client: ChatClient, *, record_dir: Path | None = None, **params):
+def skills_actor(
+    task,
+    client: ChatClient,
+    *,
+    skills: list[Callable] | None = None,
+    record_dir: Path | None = None,
+    **params,
+):
     """An episode actor running the skills agent on a task's goal."""
     from chartwalker.agent.actor import slug
 
@@ -161,6 +174,7 @@ def skills_actor(task, client: ChatClient, *, record_dir: Path | None = None, **
             ui,
             task.goal,
             client,
+            skills=skills,
             record=record_dir / slug(task.id) if record_dir else None,
             **params,
         )

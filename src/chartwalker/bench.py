@@ -78,6 +78,17 @@ def make_actor(kind: str, task, *, base_url: str, model: str, max_steps: int, re
         return skills_actor(
             task, ChatClient(base_url=base_url, model=model), record_dir=record_dir, temperature=0
         )
+    if kind == "skills-ui":
+        from chartwalker.agent.skills_agent import skills_actor
+        from chartwalker.skills.pure_ui import PURE_UI_SKILLS
+
+        return skills_actor(
+            task,
+            ChatClient(base_url=base_url, model=model),
+            skills=PURE_UI_SKILLS,
+            record_dir=record_dir,
+            temperature=0,
+        )
     if ":" in kind:
         return agent_actor(
             task,
@@ -140,7 +151,7 @@ def _agent_config(kind: str) -> dict:
         return {"viewport": dict(episode.VIEWPORT), "screenshot_history": f"last {MAX_IMAGES}"}
     if kind == "claude":  # claude_cu: history is append-only, so every screenshot is kept
         return {"viewport": dict(episode.VIEWPORT), "screenshot_history": "all"}
-    if kind == "skills":  # the skills agent has a turn cap of its own; max_steps does not apply
+    if kind in ("skills", "skills-ui"):  # skills agents have a turn cap of their own
         from chartwalker.agent.skills_agent import MAX_TURNS
 
         return {"max_turns": MAX_TURNS}

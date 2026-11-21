@@ -7,11 +7,8 @@ import datetime as dt
 from playwright.sync_api import Frame
 
 from chartwalker import sandbox
+from chartwalker.skills.errors import SkillError
 from chartwalker.ui import OpenEMR
-
-
-class SkillError(RuntimeError):
-    """A skill could not complete; the message is shown to agents."""
 
 
 def today() -> dt.date:

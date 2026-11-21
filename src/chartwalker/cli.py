@@ -5,6 +5,7 @@ chartwalker run TASK [--actor NAME]    run oracle (default), noop or a control
 chartwalker verify [TASK ...]          oracle must pass, noop and controls must fail
 chartwalker audit [OPTIONS]            audit OpenEMR FHIR coverage, exposure, and UI writes
 chartwalker guard ...                  staging/shadow-EHR commit receipts and rollback
+chartwalker mcp [OPTIONS]              guarded stdio JSON-RPC 2.0 MCP server (pure-UI tools)
 chartwalker sandbox up|reset|doctor    manage and inspect the local OpenEMR sandbox
 """
 
@@ -47,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("task", nargs="*")
     v.add_argument("--tier", action="append", type=int, choices=[1, 2, 3], default=None)
     b = sub.add_parser("bench")
-    b.add_argument("agent", help="fara, claude, skills, or external module:Class Policy")
+    b.add_argument("agent", help="fara, claude, skills, skills-ui, or external module:Class Policy")
     b.add_argument("task", nargs="*")
     b.add_argument("--tier", action="append", type=int, choices=[1, 2, 3], default=None)
     b.add_argument("--repeats", type=int, default=1)
@@ -89,6 +90,14 @@ def main(argv: list[str] | None = None) -> int:
     gd_run.add_argument("--rollback", action="store_true")
     gd_run.add_argument("--block-corruptions", action="store_true")
     gd_run.add_argument("--json", action="store_true")
+
+    mp = sub.add_parser("mcp", help="run guarded stdio JSON-RPC 2.0 MCP server")
+    mp.add_argument("--allow-pid", action="append", type=int, default=None)
+    mp.add_argument("--read-only", action="store_true")
+    mp.add_argument("--allow-table", action="append", default=None)
+    mp.add_argument("--auto-rollback", action="store_true")
+    mp.add_argument("--block-corruptions", action="store_true")
+    mp.add_argument("--headed", action="store_true")
     args = ap.parse_args(argv)
 
     if args.cmd == "sandbox":
@@ -173,6 +182,21 @@ def main(argv: list[str] | None = None) -> int:
                 print(receipt.format_text())
             return 0 if receipt.verdict in ("ALLOW", "WARN") else 1
 
+    if args.cmd == "mcp":
+        from chartwalker import guard, mcp_server
+
+        pids = frozenset(args.allow_pid or ())
+        policy = guard.GuardPolicy(
+            allowed_pids=pids,
+            restrict_patients=bool(pids),
+            read_only=args.read_only,
+            allowed_tables=frozenset(args.allow_table) if args.allow_table else None,
+            block_ehr_corruptions=args.block_corruptions,
+            auto_rollback=args.auto_rollback,
+        )
+        mcp_server.McpServer(policy, headless=not args.headed).serve_stdio()
+        return 0
+
     if args.cmd == "audit":
         from chartwalker import audit
 
@@ -198,9 +222,10 @@ def main(argv: list[str] | None = None) -> int:
             "fara": "mlx-community/Fara1.5-9B-8bit",
             "claude": "claude-sonnet-5-5",
             "skills": "local",
+            "skills-ui": "local",
         }
         if args.agent not in builtins and ":" not in args.agent:
-            ap.error("agent must be fara, claude, skills, or module:Class")
+            ap.error("agent must be fara, claude, skills, skills-ui, or module:Class")
         model = args.model or builtins.get(args.agent, args.agent)
         out = args.out or Path("runs") / f"{dt.datetime.now():%Y%m%d-%H%M%S}-{slug(args.agent)}"
         tiers = set(args.tier) if args.tier else None
