@@ -45,7 +45,7 @@ _GUARD_TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def mcp_tool_definitions() -> list[dict[str, Any]]:
+def mcp_tool_definitions(*, include_checkpoint: bool = False) -> list[dict[str, Any]]:
     """Convert pure-UI skills plus Guard helpers into MCP tool definitions."""
     defs: list[dict[str, Any]] = []
     for fn in pure_ui.PURE_UI_SKILLS:
@@ -57,7 +57,7 @@ def mcp_tool_definitions() -> list[dict[str, Any]]:
                 "inputSchema": fn_def["parameters"],
             }
         )
-    defs.extend(_GUARD_TOOLS)
+    defs.extend(_GUARD_TOOLS if include_checkpoint else _GUARD_TOOLS[:1])
     return defs
 
 
@@ -94,11 +94,13 @@ class McpServer:
         policy: guard.GuardPolicy | None = None,
         *,
         headless: bool = True,
+        allow_client_checkpoint: bool = False,
         ui_factory: Callable[[], OpenEMR] | None = None,
         guard_runner: Any | None = None,
     ):
         self.policy = policy or guard.GuardPolicy()
         self.headless = headless
+        self.allow_client_checkpoint = allow_client_checkpoint
         self._ui_factory = ui_factory
         self.guard = guard_runner or guard.ChartwalkerGuard(self.policy)
         self._pw = None
@@ -120,7 +122,7 @@ class McpServer:
         pw = sync_playwright().start()
         browser = pw.chromium.launch(headless=self.headless, args=sandbox.BROWSER_ARGS)
         try:
-            page = browser.new_page(viewport=episode.VIEWPORT)
+            page = browser.new_page(viewport=episode.VIEWPORT, timezone_id="UTC")
             ui = OpenEMR(page)
 
             def _on_dialog(d) -> None:
@@ -158,6 +160,26 @@ class McpServer:
             args = {}
 
         if name == "guard_checkpoint":
+            if not self.allow_client_checkpoint:
+                payload = {
+                    "tool": name,
+                    "ok": False,
+                    "error": "guard_checkpoint is disabled for untrusted MCP clients",
+                }
+                return {
+                    "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+                    "isError": True,
+                }
+            if getattr(self.guard, "_dirty_violation", False):
+                payload = {
+                    "tool": name,
+                    "ok": False,
+                    "error": "cannot checkpoint over an unresolved Guard violation",
+                }
+                return {
+                    "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+                    "isError": True,
+                }
             info = self.guard.ensure_checkpoint()
             return {
                 "content": [{"type": "text", "text": json.dumps(info, indent=2)}],
@@ -215,7 +237,14 @@ class McpServer:
             except Exception as e:  # noqa: BLE001 - surface failure cleanly inside CommitReceipt
                 return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
-        outcome, receipt = self.guard.run(f"mcp:{name}", _invoke)
+        try:
+            outcome, receipt = self.guard.run(f"mcp:{name}", _invoke)
+        except RuntimeError as e:
+            payload = {"tool": name, "ok": False, "error": str(e)}
+            return {
+                "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+                "isError": True,
+            }
         payload: dict[str, Any] = {
             "tool": name,
             "ok": bool(outcome["ok"]),
@@ -262,7 +291,10 @@ class McpServer:
             return _jsonrpc_result(req_id, {})
 
         if method == "tools/list":
-            return _jsonrpc_result(req_id, {"tools": mcp_tool_definitions()})
+            return _jsonrpc_result(
+                req_id,
+                {"tools": mcp_tool_definitions(include_checkpoint=self.allow_client_checkpoint)},
+            )
 
         if method == "tools/call":
             if (

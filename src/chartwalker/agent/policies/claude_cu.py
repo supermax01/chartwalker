@@ -230,19 +230,25 @@ class ClaudeComputerUse:
             cache_control={"type": "ephemeral"},
         )
         u = resp.usage
-        usd = cost(
+        in_tok = getattr(u, "input_tokens", 0) or 0
+        out_tok = getattr(u, "output_tokens", 0) or 0
+        cr_tok = getattr(u, "cache_read_input_tokens", 0) or 0
+        cw_tok = getattr(u, "cache_creation_input_tokens", 0) or 0
+        usd = cost(self.model, in_tok, out_tok, cr_tok, cw_tok)
+        self.budget.charge(
             self.model,
-            getattr(u, "input_tokens", 0) or 0,
-            getattr(u, "output_tokens", 0) or 0,
-            getattr(u, "cache_read_input_tokens", 0) or 0,
-            getattr(u, "cache_creation_input_tokens", 0) or 0,
+            usd,
+            step=obs.step,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cache_read_tokens=cr_tok,
+            cache_write_tokens=cw_tok,
         )
-        self.budget.charge(self.model, usd, step=obs.step)
         usage = A.Usage(
-            input_tokens=getattr(u, "input_tokens", 0) or 0,
-            output_tokens=getattr(u, "output_tokens", 0) or 0,
-            cache_read_tokens=getattr(u, "cache_read_input_tokens", 0) or 0,
-            cache_write_tokens=getattr(u, "cache_creation_input_tokens", 0) or 0,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cache_read_tokens=cr_tok,
+            cache_write_tokens=cw_tok,
             usd=usd,
         )
         blocks = [b if isinstance(b, dict) else b.model_dump() for b in resp.content]
@@ -258,7 +264,16 @@ class ClaudeComputerUse:
             return A.Decision([A.Wait(0)], thought=text, usage=usage, raw=text)
         if not self.pending:
             return A.Decision([A.Done(text)], thought=text, usage=usage, raw=text)
-        acts = [self._action(b["name"], b.get("input", {})) for b in self.pending]
+        try:
+            acts = [self._action(b["name"], b.get("input", {})) for b in self.pending]
+        except (ValueError, TypeError, IndexError, KeyError) as e:
+            self.pending = []
+            return A.Decision(
+                [A.Fail(f"malformed tool input: {e}")],
+                thought=text,
+                usage=usage,
+                raw=str(blocks)[:4000],
+            )
         return A.Decision(acts, thought=text, usage=usage, raw=str(self.pending)[:4000])
 
     def _action(self, name: str, inp: dict) -> A.Action:

@@ -12,7 +12,7 @@ Generated against OpenEMR `8.5.0` (golden SHA-256: `4868917d5e5fa98be32a26d4a46e
 
 ## 1. FHIR R4 write gap & CapabilityStatement reconciliation
 
-Across all 30 tasks (9 read, 21 write):
+Across all 30 Tier 1 core tasks (9 read, 21 write), derived by querying the live `GET /apis/default/fhir/metadata` CapabilityStatement and auditing OpenEMR 8.5.0's PHP route/controller/service source files (live UI sweeps test the UI write paths; no FHIR write HTTP requests are sent by `chartwalker audit`):
 
 | Resource | Live `metadata` interactions | Actual OpenEMR 8.5.0 write behavior | Blocked tasks | Source reference |
 |---|---|---|---|---|

@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from chartwalker.agent import budget as _budget
 from chartwalker.agent.policies.openai_compat import ChatClient
 from chartwalker.skills import admin, calendar, clinical, issues, messaging, orders, patients
 from chartwalker.skills._common import SkillError
@@ -91,6 +92,9 @@ class SkillsRun:
     calls: list[dict] = field(default_factory=list)
     seconds: float = 0.0
     reason: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    usd: float = 0.0
 
 
 def _is_timeout(exc: Exception) -> bool:
@@ -108,6 +112,7 @@ def run_skills_agent(
     skills: list[Callable] | None = None,
     max_turns: int = MAX_TURNS,
     record: Path | None = None,
+    budget: _budget.Budget | None = None,
     **params,
 ) -> SkillsRun:
     tools = [tool_schema(f) for f in skills] if skills is not None else TOOLS
@@ -118,9 +123,24 @@ def run_skills_agent(
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": goal},
     ]
+    model_name = getattr(client, "model", "")
+    active_budget = budget or (_budget.Budget() if model_name in _budget.PRICES else None)
     try:
         for _ in range(max_turns):
+            if active_budget is not None:
+                active_budget.check()
             msg, _secs = client.complete(messages, tools=tools, tool_choice="auto", **params)
+            usage = getattr(client, "last_usage", None) or {}
+            in_tok = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
+            out_tok = int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0)
+            run.input_tokens += in_tok
+            run.output_tokens += out_tok
+            if active_budget is not None and model_name in _budget.PRICES and (in_tok or out_tok):
+                step_usd = _budget.cost(model_name, in_tok, out_tok)
+                run.usd += step_usd
+                active_budget.charge(
+                    model_name, step_usd, input_tokens=in_tok, output_tokens=out_tok
+                )
             calls = msg.get("tool_calls") or []
             messages.append(
                 {"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls}
@@ -148,6 +168,8 @@ def run_skills_agent(
                 messages.append(
                     {"role": "tool", "tool_call_id": call.get("id", name), "content": result}
                 )
+    except _budget.BudgetExceeded as e:
+        run.status, run.reason = "budget", str(e)
     except Exception as e:  # noqa: BLE001 - a server failure ends the run, recorded
         run.status = "timeout" if _is_timeout(e) else "error"
         run.reason = f"{type(e).__name__}: {e}"
@@ -190,4 +212,12 @@ class SimpleRun:
 
     def __init__(self, run: SkillsRun):
         self.status, self.reason, self.steps, self.dialogs = run.status, run.reason, run.calls, []
-        self.usage = type("U", (), {"usd": 0.0})()
+        self.usage = type(
+            "U",
+            (),
+            {
+                "usd": run.usd,
+                "input_tokens": run.input_tokens,
+                "output_tokens": run.output_tokens,
+            },
+        )()

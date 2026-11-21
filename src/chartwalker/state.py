@@ -9,6 +9,7 @@ anything left over is collateral.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -345,6 +346,17 @@ def patient_of(table: str, row: dict) -> int | None:
         if key_val is None:
             return None
         hit = sandbox.query(sql, (key_val,))
+        if not hit:
+            golden_sql = re.sub(
+                r"\b(procedure_report|procedure_order|lists|patient_tracker|"
+                r"form_vitals_calculation|form_vitals)\b",
+                r"openemr_golden.\1",
+                sql,
+            )
+            try:
+                hit = sandbox.query(golden_sql, (key_val,))
+            except Exception:  # noqa: BLE001 - openemr_golden unavailable outside sandbox
+                hit = []
         if not hit:
             return None
         return _as_pid(hit[0].get("pid", hit[0].get("patient_id")))

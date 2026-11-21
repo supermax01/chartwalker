@@ -1,10 +1,11 @@
-"""Chartwalker Guard: transactional Commit Receipt verification and rollback firewall.
+"""Chartwalker Guard: post-action DB-diff Commit Receipt verification and rollback firewall.
 
 Designed as a staging / shadow-EHR CI safety gate and self-hosted OpenEMR runtime
 verification layer. Computes whole-database CHECKSUM TABLE diffs, patient attribution,
 and OpenEMR 8.5.0 silent-corruption checks after any UI or tool action, with optional
-per-table checkpoint rollback on policy violations. (Hosted production EHRs do not
-expose direct database access to third-party clients.)
+per-table schema-copy rollback on policy violations (preserving OpenEMR's audit log
+tables). (Not an atomic SQL transaction, and hosted production EHRs do not expose
+direct database access to third-party clients.)
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ T = TypeVar("T")
 CHECKPOINT_SCHEMA = "openemr_ckpt"
 _ALLOWED_SCHEMAS = frozenset({"openemr", "openemr_golden", CHECKPOINT_SCHEMA})
 _HIPAA_FLAGS = frozenset({"hipaa_voice", "hipaa_allowsms", "hipaa_allowemail"})
+_AUDIT_LOG_TABLES = frozenset({"log", "log_comment_encrypt"})
 
 
 def _validate_schema(name: str) -> str:
@@ -162,6 +164,39 @@ def detect_ehr_corruptions(table_diffs: dict[str, dict[str, Any]]) -> list[dict[
                     "detail": f"NULL prescription start_date silently filled on {len(start_muts)} edit(s)",
                 }
             )
+        lists_diff = table_diffs.get("lists")
+        if lists_diff:
+            deact = [
+                m.get("pk")
+                for m in lists_diff.get("column_mutations", [])
+                if m.get("column") == "activity"
+                and m.get("before") in (1, "1")
+                and m.get("after") in (0, "0")
+            ]
+            if deact:
+                flags.append(
+                    {
+                        "kind": "rx_lists_deactivation",
+                        "table": "lists",
+                        "pks": deact,
+                        "detail": (
+                            f"prescription save silently deactivated {len(deact)} medication list row(s)"
+                        ),
+                    }
+                )
+
+    recalls = table_diffs.get("medex_recalls")
+    if recalls and recalls.get("removed_count", 0) > 0:
+        flags.append(
+            {
+                "kind": "silent_recall_overwrite",
+                "table": "medex_recalls",
+                "removed_count": recalls["removed_count"],
+                "detail": (
+                    f"recall save silently deleted {recalls['removed_count']} prior recall row(s)"
+                ),
+            }
+        )
 
     return flags
 
@@ -233,18 +268,21 @@ def checkpoint(source_schema: str = "openemr") -> dict[str, Any]:
     return {"schema": CHECKPOINT_SCHEMA, "tables_copied": copied, "total_tables": total}
 
 
-def rollback(target_schema: str = CHECKPOINT_SCHEMA) -> list[str]:
+def rollback(
+    target_schema: str = CHECKPOINT_SCHEMA, *, preserve_audit_log: bool = True
+) -> list[str]:
     """Restore dirty tables in `openemr` from `target_schema` (`openemr_ckpt` or `openemr_golden`)."""
     src = _validate_schema(target_schema)
     if src == "openemr":
         raise ValueError("cannot roll back 'openemr' against itself")
+    skip = _AUDIT_LOG_TABLES if (src == CHECKPOINT_SCHEMA and preserve_audit_log) else frozenset()
     with sandbox.db_conn() as conn, conn.cursor() as cur:
         cur.execute(
             "select schema_name from information_schema.schemata where schema_name = %s", (src,)
         )
         if not cur.fetchone():
             raise RuntimeError(f"checkpoint schema {src!r} does not exist; run checkpoint() first")
-        restored = sandbox.sync_schema_tables(cur, src, "openemr")
+        restored = sandbox.sync_schema_tables(cur, src, "openemr", skip=skip)
     if src == "openemr_golden":
         sandbox.clear_php_sessions()
     return restored
@@ -354,7 +392,7 @@ def inspect_changes(
             pk: tuple[str, ...] | None = state.primary_key(t)
         except ValueError:
             pk = None
-        table_diffs[t] = audit.diff_table_rows_by_pk(t, b_rows, a_rows, pk, max_samples=200)
+        table_diffs[t] = audit.diff_table_rows_by_pk(t, b_rows, a_rows, pk, max_samples=None)
         if policy.restrict_patients:
             patient_violations.extend(
                 _patient_violations_for_table(t, b_rows, a_rows, pk, policy.allowed_pids)
@@ -366,26 +404,57 @@ def inspect_changes(
 
 
 class ChartwalkerGuard:
-    """Transactional staging/shadow-EHR verification wrapper around arbitrary UI/tool actions."""
+    """Post-action staging/shadow-EHR DB-diff verification wrapper around UI/tool actions."""
 
     def __init__(self, policy: GuardPolicy):
         self.policy = policy
+        self._has_checkpoint = False
+        self._dirty_violation = False
 
     def ensure_checkpoint(self) -> dict[str, Any]:
-        return checkpoint("openemr")
+        info = checkpoint("openemr")
+        self._has_checkpoint = True
+        self._dirty_violation = False
+        return info
+
+    def rollback_checkpoint(self) -> list[str]:
+        restored = rollback(CHECKPOINT_SCHEMA)
+        self._dirty_violation = False
+        return restored
 
     def run(
         self, action: str, fn: Callable[[], T], *, lock: bool = True
     ) -> tuple[T, CommitReceipt]:
         ctx = sandbox.sandbox_lock() if lock else nullcontext()
         with ctx:
-            self.ensure_checkpoint()
-            val = fn()
+            if self._dirty_violation:
+                raise RuntimeError(
+                    "unresolved Guard violation from a prior action; roll back before running another action"
+                )
+            if not self._has_checkpoint:
+                self.ensure_checkpoint()
+            try:
+                val = fn()
+            except Exception:
+                receipt = inspect_changes(
+                    self.policy, action=action, baseline_schema=CHECKPOINT_SCHEMA
+                )
+                if self.policy.auto_rollback and (
+                    receipt.verdict == "BLOCK" or receipt.changed_tables
+                ):
+                    rollback(CHECKPOINT_SCHEMA)
+                    self._dirty_violation = False
+                elif receipt.verdict == "BLOCK" or receipt.changed_tables:
+                    self._dirty_violation = True
+                raise
             receipt = inspect_changes(self.policy, action=action, baseline_schema=CHECKPOINT_SCHEMA)
             if receipt.verdict == "BLOCK" and self.policy.auto_rollback:
                 restored = rollback(CHECKPOINT_SCHEMA)
                 receipt.verdict = "ROLLBACK"
                 receipt.rolled_back_tables = restored
+                self._dirty_violation = False
+            elif receipt.verdict == "BLOCK":
+                self._dirty_violation = True
             elif receipt.verdict in ("ALLOW", "WARN"):
                 self.ensure_checkpoint()
             return val, receipt

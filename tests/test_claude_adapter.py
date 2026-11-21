@@ -141,6 +141,14 @@ def test_scroll_zoom_and_dialog_text(tmp_path):
     assert "Delete this issue?" in str(results[-1]["content"])
 
 
+def test_malformed_tool_input_fails_as_model_failure_and_ledger_logs_tokens(tmp_path):
+    p, _ = policy([("tool_use", [tool(1, "left_click", coordinate=["bad"])])], tmp_path)
+    d = p.act(obs())
+    assert isinstance(d.actions[0], A.Fail) and "malformed" in d.actions[0].reason
+    entry = __import__("json").loads((tmp_path / "l.jsonl").read_text().splitlines()[0])
+    assert entry["input_tokens"] == 1000 and entry["output_tokens"] == 100
+
+
 def test_ant_cli_client_sends_body_on_stdin(monkeypatch):
     import json as _json
     import subprocess

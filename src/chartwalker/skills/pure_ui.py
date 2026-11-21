@@ -109,6 +109,17 @@ def _finder_name_matches(cell_text: str, first: str, last: str) -> bool:
     return False
 
 
+def _dismiss_modals(ui: OpenEMR) -> None:
+    """Close any open OpenEMR .dlgIframe modals (e.g. CDR popups) before navigation."""
+    for _ in range(4):
+        btn = ui.page.locator(".closeDlgIframe:visible")
+        if not btn.count():
+            break
+        with contextlib.suppress(PlaywrightError):
+            btn.first.click(timeout=1500)
+        ui.page.wait_for_timeout(120)
+
+
 def _open_chart_ui(ui: OpenEMR, patient: str, dob: str | None = None) -> tuple[Frame, dict]:
     """Search for a patient via the top bar, disambiguate in #pt_table, and open dashboard.
 
@@ -116,6 +127,7 @@ def _open_chart_ui(ui: OpenEMR, patient: str, dob: str | None = None) -> tuple[F
     """
     first, last = _split_name(patient)
     ui.ensure_shell()
+    _dismiss_modals(ui)
     finder_navigated: list[Frame] = []
 
     def on_nav(f: Frame) -> None:
@@ -184,6 +196,8 @@ def _open_chart_ui(ui: OpenEMR, patient: str, dob: str | None = None) -> tuple[F
 
     dash = ui.frame("demographics.php")
     dash.wait_for_load_state()
+    ui.page.wait_for_timeout(150)
+    _dismiss_modals(ui)
     with contextlib.suppress(PlaywrightError):
         dash.get_by_text(last).first.wait_for(state="visible", timeout=5000)
     if not record["DOB"]:
@@ -626,7 +640,22 @@ def prescribe(
     f.select_option("select[name=refills]", str(refills))
     if note:
         f.fill("textarea[name=note]", note)
-    ui.submit(f, f.locator("a#save").first)
+    http_errors: list[int] = []
+
+    def _on_resp(resp) -> None:
+        if resp.request.method == "POST" and "controller.php" in resp.url and resp.status >= 500:
+            http_errors.append(resp.status)
+
+    ui.page.on("response", _on_resp)
+    try:
+        ui.submit(f, f.locator("a#save").first)
+    finally:
+        ui.page.remove_listener("response", _on_resp)
+    if http_errors:
+        raise SkillError(
+            f"HTTP {http_errors[-1]} error while submitting prescription; "
+            "check list_prescriptions before retrying"
+        )
     return f"prescribed {drug} x{quantity} for {patient}"
 
 

@@ -155,7 +155,9 @@ def verify_golden_checksums(checksums: dict[str, int], noise_tables: Iterable[st
         path.write_text(json.dumps({"golden_sha256": sha, "checksums": filtered}, indent=2) + "\n")
 
 
-def sync_schema_tables(cur, src_schema: str, dst_schema: str) -> list[str]:
+def sync_schema_tables(
+    cur, src_schema: str, dst_schema: str, *, skip: frozenset[str] = frozenset()
+) -> list[str]:
     """Copy missing or checksum-drifted tables from `src_schema` to `dst_schema`."""
     cur.execute(
         "select table_schema s, table_name t from information_schema.tables"
@@ -163,8 +165,8 @@ def sync_schema_tables(cur, src_schema: str, dst_schema: str) -> list[str]:
         (src_schema, dst_schema),
     )
     rows = list(cur.fetchall())
-    src_tables = {r["t"] for r in rows if r["s"] == src_schema}
-    dst_tables = {r["t"] for r in rows if r["s"] == dst_schema}
+    src_tables = {r["t"] for r in rows if r["s"] == src_schema and r["t"] not in skip}
+    dst_tables = {r["t"] for r in rows if r["s"] == dst_schema and r["t"] not in skip}
     common = sorted(src_tables & dst_tables)
     dirty: list[str] = []
     if common:

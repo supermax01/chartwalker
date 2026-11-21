@@ -796,7 +796,7 @@ def diff_table_rows_by_pk(
     after: list[dict[str, Any]],
     pk: tuple[str, ...] | None,
     *,
-    max_samples: int = 20,
+    max_samples: int | None = 20,
 ) -> dict[str, Any]:
     """Compute keyed column mutations and row counts between two snapshots of `table`."""
     if pk is None:
@@ -832,7 +832,7 @@ def diff_table_rows_by_pk(
         for col in after_row:
             if before_row.get(col) != after_row.get(col):
                 col_counts[col] = col_counts.get(col, 0) + 1
-                if len(col_mutations) < max_samples:
+                if max_samples is None or len(col_mutations) < max_samples:
                     col_mutations.append(
                         {
                             "pk": pk_val,
@@ -1269,6 +1269,7 @@ def run_ui_audit(*, include_ui: bool = True) -> dict[str, Any]:
                             before = state.capture(task.watched, task.incidental)
                             page, ui = _new_ui_session(browser)
                             try:
+                                task.configure_page(page)
                                 answer = task.oracle(ui)
                                 ui.page.wait_for_timeout(500)
                             finally:

@@ -12,6 +12,7 @@ class Check:
     name: str
     ok: bool
     detail: str = ""
+    integrity: bool = False
 
 
 @dataclass
@@ -22,6 +23,7 @@ class Result:
     answer: str | None = None
     seconds: float = 0.0
     agent: dict | None = None  # agent runs: status, steps, usd, dialogs
+    allowed_pids: frozenset[int] = field(default_factory=frozenset)
 
     @property
     def passed(self) -> bool:

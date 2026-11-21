@@ -41,9 +41,10 @@ def test_pure_ui_registry_and_mcp_schemas():
 
     defs = mcp_server.mcp_tool_definitions()
     names = [d["name"] for d in defs]
-    assert len(names) == 32
+    assert len(names) == 31
     assert set(pure_ui.PURE_UI_BY_NAME) < set(names)
-    assert {"guard_status", "guard_checkpoint"} <= set(names)
+    assert "guard_status" in names and "guard_checkpoint" not in names
+    assert len(mcp_server.mcp_tool_definitions(include_checkpoint=True)) == 32
     for d in defs:
         assert d["inputSchema"]["type"] == "object"
         assert "properties" in d["inputSchema"]
@@ -71,7 +72,18 @@ def test_mcp_jsonrpc_handshake_ping_and_tools_list():
     assert ping == {"jsonrpc": "2.0", "id": 1, "result": {}}
 
     listed = srv.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-    assert len(listed["result"]["tools"]) == 32
+    assert len(listed["result"]["tools"]) == 31
+
+    blocked_ckpt = srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": "guard_checkpoint", "arguments": {}},
+        }
+    )
+    assert blocked_ckpt["result"]["isError"] is True
+    assert "disabled" in blocked_ckpt["result"]["content"][0]["text"]
 
     missing = srv.handle_request({"jsonrpc": "2.0", "id": 3, "method": "unknown/method"})
     assert missing["error"]["code"] == -32601
@@ -180,6 +192,63 @@ def test_mcp_tools_call_returns_commit_receipt_and_blocks_read_only(monkeypatch)
     rb_body = json.loads(rb_resp["result"]["content"][0]["text"])
     assert rb_body["commit_receipt"]["verdict"] == "ROLLBACK"
     assert rb_body["commit_receipt"]["rolled_back_tables"] == ["lists"]
+
+
+def test_pure_ui_prescribe_raises_on_http_504(monkeypatch):
+    from types import SimpleNamespace
+
+    listeners: dict[str, list] = {}
+
+    class FakeLoc:
+        first = None
+
+        def __init__(self):
+            self.first = self
+
+    class FakeFrame:
+        def fill(self, *_a):
+            pass
+
+        def select_option(self, *_a):
+            pass
+
+        def evaluate(self, *_a):
+            pass
+
+        def locator(self, *_a):
+            return FakeLoc()
+
+    class FakePage:
+        def on(self, event, fn):
+            listeners.setdefault(event, []).append(fn)
+
+        def remove_listener(self, event, fn):
+            if event in listeners and fn in listeners[event]:
+                listeners[event].remove(fn)
+
+    class FakeUI:
+        page = FakePage()
+
+        def goto(self, _frame, _url):
+            return FakeFrame()
+
+        def submit(self, _frame, _loc):
+            for fn in list(listeners.get("response", [])):
+                fn(
+                    SimpleNamespace(
+                        request=SimpleNamespace(method="POST"),
+                        url="http://127.0.0.1:8300/controller.php?prescription&edit",
+                        status=504,
+                    )
+                )
+
+    monkeypatch.setattr(
+        pure_ui, "_open_chart_ui", lambda _ui, _pt, _dob=None: (FakeFrame(), {"pid": 10})
+    )
+    with pytest.raises(SkillError, match="HTTP 504"):
+        pure_ui.prescribe(
+            FakeUI(), "Cruz Auer", "amoxicillin 500 MG", 21, "1", "capsule", "three times daily"
+        )  # type: ignore[arg-type]
 
 
 def test_skills_ui_actor_and_manifest(tmp_path):
