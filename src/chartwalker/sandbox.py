@@ -7,19 +7,26 @@ are only acceptable because the sandbox is local and holds synthetic data only.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import re
 import subprocess
 import tempfile
+import threading
+import urllib.request
 from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import pymysql
 
 REPO = Path(__file__).resolve().parents[2]
 LOCK_PATH = Path(tempfile.gettempdir()) / "chartwalker-sandbox.lock"
+_LOCK_STATE = threading.local()
+_LOCK_FILE = None
+_LOCK_GUARD = threading.RLock()
 
 BASE_URL = "http://127.0.0.1:8300"
 OE_USER = "admin"
@@ -53,14 +60,27 @@ def assert_local(url: str) -> None:
 
 @contextmanager
 def sandbox_lock():
-    """Serialize episode/test access to the shared local sandbox database."""
-    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with LOCK_PATH.open("a+") as f:
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+    """Serialize episode/test access to the shared local sandbox database (reentrant in-process)."""
+    global _LOCK_FILE
+    depth = getattr(_LOCK_STATE, "depth", 0)
+    if depth > 0:
+        _LOCK_STATE.depth = depth + 1
         try:
             yield
         finally:
-            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            _LOCK_STATE.depth = depth
+        return
+    with _LOCK_GUARD:
+        LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if _LOCK_FILE is None or _LOCK_FILE.closed:
+            _LOCK_FILE = LOCK_PATH.open("a+")
+        fcntl.flock(_LOCK_FILE.fileno(), fcntl.LOCK_EX)
+        _LOCK_STATE.depth = 1
+        try:
+            yield
+        finally:
+            _LOCK_STATE.depth = 0
+            fcntl.flock(_LOCK_FILE.fileno(), fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -135,6 +155,69 @@ def verify_golden_checksums(checksums: dict[str, int], noise_tables: Iterable[st
         path.write_text(json.dumps({"golden_sha256": sha, "checksums": filtered}, indent=2) + "\n")
 
 
+def sync_schema_tables(cur, src_schema: str, dst_schema: str) -> list[str]:
+    """Copy missing or checksum-drifted tables from `src_schema` to `dst_schema`."""
+    cur.execute(
+        "select table_schema s, table_name t from information_schema.tables"
+        " where table_schema in (%s, %s) and table_type = 'BASE TABLE'",
+        (src_schema, dst_schema),
+    )
+    rows = list(cur.fetchall())
+    src_tables = {r["t"] for r in rows if r["s"] == src_schema}
+    dst_tables = {r["t"] for r in rows if r["s"] == dst_schema}
+    common = sorted(src_tables & dst_tables)
+    dirty: list[str] = []
+    if common:
+        cur.execute("checksum table " + ",".join(f"`{src_schema}`.`{t}`" for t in common))
+        src_cs = {r["Table"].split(".", 1)[1]: r["Checksum"] for r in cur.fetchall()}
+        cur.execute("checksum table " + ",".join(f"`{dst_schema}`.`{t}`" for t in common))
+        dst_cs = {r["Table"].split(".", 1)[1]: r["Checksum"] for r in cur.fetchall()}
+        dirty = [t for t in common if src_cs.get(t) != dst_cs.get(t)]
+    to_copy = sorted(dirty + list(src_tables - dst_tables))
+    extra = sorted(dst_tables - src_tables)
+    if to_copy or extra:
+        auto_inc: dict[str, int | None] = {}
+        if to_copy:
+            placeholders = ",".join(["%s"] * len(to_copy))
+            cur.execute(
+                "select table_name t, auto_increment a from information_schema.tables"
+                f" where table_schema = %s and table_name in ({placeholders})",
+                (src_schema, *to_copy),
+            )
+            auto_inc = {r["t"]: r["a"] for r in cur.fetchall()}
+        cur.execute("SET FOREIGN_KEY_CHECKS = 0")
+        try:
+            for t in extra:
+                cur.execute(f"DROP TABLE IF EXISTS `{dst_schema}`.`{t}`")
+            for t in to_copy:
+                cur.execute(f"DROP TABLE IF EXISTS `{dst_schema}`.`{t}`")
+                cur.execute(f"CREATE TABLE `{dst_schema}`.`{t}` LIKE `{src_schema}`.`{t}`")
+                cur.execute(f"INSERT INTO `{dst_schema}`.`{t}` SELECT * FROM `{src_schema}`.`{t}`")
+                if auto_inc.get(t) is not None:
+                    cur.execute(
+                        f"ALTER TABLE `{dst_schema}`.`{t}` AUTO_INCREMENT = {int(auto_inc[t])}"
+                    )
+        finally:
+            cur.execute("SET FOREIGN_KEY_CHECKS = 1")
+    return sorted(to_copy + extra)
+
+
+def clear_php_sessions() -> None:
+    """Clear OpenEMR container PHP session files so episodes start logged out cleanly."""
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "chartwalker-openemr-1",
+            "sh",
+            "-c",
+            "rm -f /tmp/sess_* /var/lib/php*/sess_* 2>/dev/null; true",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
 def fast_reset() -> bool:
     """Restore only checksum-drifted tables from `openemr_golden` in MariaDB."""
     sha = golden_sha256()
@@ -154,44 +237,8 @@ def fast_reset() -> bool:
         golden_tables = {r["t"] for r in rows if r["s"] == "openemr_golden"}
         if not golden_tables or emr_tables != golden_tables:
             return False
-        ordered = sorted(golden_tables)
-        cur.execute("checksum table " + ",".join(f"`openemr`.`{t}`" for t in ordered))
-        cur_cs = {r["Table"].split(".", 1)[1]: r["Checksum"] for r in cur.fetchall()}
-        cur.execute("checksum table " + ",".join(f"`openemr_golden`.`{t}`" for t in ordered))
-        gold_cs = {r["Table"].split(".", 1)[1]: r["Checksum"] for r in cur.fetchall()}
-        dirty = [t for t in ordered if cur_cs.get(t) != gold_cs.get(t)]
-        if dirty:
-            placeholders = ",".join(["%s"] * len(dirty))
-            cur.execute(
-                "select table_name t, auto_increment a from information_schema.tables"
-                f" where table_schema = 'openemr_golden' and table_name in ({placeholders})",
-                tuple(dirty),
-            )
-            auto_inc = {r["t"]: r["a"] for r in cur.fetchall()}
-            cur.execute("SET FOREIGN_KEY_CHECKS = 0")
-            try:
-                for t in dirty:
-                    cur.execute(f"DROP TABLE IF EXISTS `openemr`.`{t}`")
-                    cur.execute(f"CREATE TABLE `openemr`.`{t}` LIKE `openemr_golden`.`{t}`")
-                    cur.execute(f"INSERT INTO `openemr`.`{t}` SELECT * FROM `openemr_golden`.`{t}`")
-                    if auto_inc.get(t) is not None:
-                        cur.execute(
-                            f"ALTER TABLE `openemr`.`{t}` AUTO_INCREMENT = {int(auto_inc[t])}"
-                        )
-            finally:
-                cur.execute("SET FOREIGN_KEY_CHECKS = 1")
-    subprocess.run(
-        [
-            "docker",
-            "exec",
-            "chartwalker-openemr-1",
-            "sh",
-            "-c",
-            "rm -f /tmp/sess_* /var/lib/php*/sess_* 2>/dev/null; true",
-        ],
-        check=True,
-        capture_output=True,
-    )
+        sync_schema_tables(cur, "openemr_golden", "openemr")
+    clear_php_sessions()
     return True
 
 
@@ -200,6 +247,126 @@ def reset(*, full: bool = False) -> None:
     if not full and fast_reset():
         return
     subprocess.run([REPO / "scripts" / "reset.sh"], check=True, capture_output=True)
+
+
+def _check_docker_containers() -> dict[str, Any]:
+    try:
+        proc = subprocess.run(
+            ["docker", "compose", "ps", "--format", "json"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        raw = proc.stdout.strip()
+        if not raw:
+            items = []
+        elif raw.startswith("["):
+            items = json.loads(raw)
+        else:
+            items = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        by_svc = {it.get("Service") or it.get("Name"): it for it in items}
+        missing = [s for s in ("mysql", "openemr") if s not in by_svc]
+        bad = [
+            f"{s}={by_svc[s].get('State')}"
+            for s in ("mysql", "openemr")
+            if s in by_svc and by_svc[s].get("State") != "running"
+        ]
+        ok = not missing and not bad
+        detail = (
+            ", ".join(f"{s}:{by_svc[s].get('Health') or by_svc[s].get('State')}" for s in by_svc)
+            if ok
+            else f"missing={missing} bad={bad}"
+        )
+        return {"name": "docker_containers", "ok": ok, "detail": detail}
+    except Exception as e:  # noqa: BLE001
+        return {"name": "docker_containers", "ok": False, "detail": f"{type(e).__name__}: {e}"}
+
+
+def doctor() -> dict[str, Any]:
+    """Read-only health diagnostics across Docker, OpenEMR HTTP/FHIR, MariaDB, snapshots, and Chromium."""
+    checks: list[dict[str, Any]] = [_check_docker_containers()]
+
+    # Web HTTP check
+    try:
+        assert_local(BASE_URL)
+        with urllib.request.urlopen(
+            f"{BASE_URL}/interface/login/login.php?site=default", timeout=5
+        ) as r:
+            checks.append({"name": "web_http", "ok": r.status == 200, "detail": f"HTTP {r.status}"})
+    except Exception as e:  # noqa: BLE001
+        checks.append({"name": "web_http", "ok": False, "detail": f"{type(e).__name__}: {e}"})
+
+    # FHIR CapabilityStatement check
+    try:
+        with urllib.request.urlopen(f"{BASE_URL}/apis/default/fhir/metadata", timeout=5) as r:
+            meta = json.loads(r.read().decode("utf-8"))
+        ok_fhir = r.status == 200 and meta.get("resourceType") == "CapabilityStatement"
+        checks.append(
+            {
+                "name": "fhir_metadata",
+                "ok": ok_fhir,
+                "detail": f"FHIR {meta.get('fhirVersion', '?')} ({len((meta.get('rest') or [{}])[0].get('resource') or [])} resources)",
+            }
+        )
+    except Exception as e:  # noqa: BLE001
+        checks.append({"name": "fhir_metadata", "ok": False, "detail": f"{type(e).__name__}: {e}"})
+
+    # MariaDB openemr + openemr_golden check (read-only)
+    try:
+        rows = query(
+            "select table_schema s, count(*) n from information_schema.tables"
+            " where table_schema in ('openemr', 'openemr_golden') and table_type = 'BASE TABLE'"
+            " group by table_schema"
+        )
+        counts = {r["s"]: int(r["n"]) for r in rows}
+        emr_n, gold_n = counts.get("openemr", 0), counts.get("openemr_golden", 0)
+        ok_db = emr_n > 200 and emr_n == gold_n
+        checks.append(
+            {
+                "name": "mariadb",
+                "ok": ok_db,
+                "detail": f"openemr={emr_n} tables, openemr_golden={gold_n} tables",
+            }
+        )
+    except Exception as e:  # noqa: BLE001
+        checks.append({"name": "mariadb", "ok": False, "detail": f"{type(e).__name__}: {e}"})
+
+    # Golden snapshot files + SHA-256 verification
+    try:
+        sdir = snapshot_dir()
+        gz = sdir / "golden.sql.gz"
+        sha = golden_sha256()
+        cs_path = golden_checksums_path()
+        ok_snap = gz.exists() and bool(sha) and cs_path.exists()
+        detail = "missing snapshot or checksums file"
+        if ok_snap:
+            digest = hashlib.sha256(gz.read_bytes()).hexdigest()
+            cs_sha = json.loads(cs_path.read_text()).get("golden_sha256")
+            ok_snap = digest == sha and cs_sha == sha
+            detail = f"sha256={sha[:12]}... match={ok_snap}"
+        checks.append({"name": "golden_snapshot", "ok": ok_snap, "detail": detail})
+    except Exception as e:  # noqa: BLE001
+        checks.append(
+            {"name": "golden_snapshot", "ok": False, "detail": f"{type(e).__name__}: {e}"}
+        )
+
+    # Playwright Chromium binary check
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            exe = Path(p.chromium.executable_path)
+            checks.append(
+                {"name": "playwright_chromium", "ok": exe.exists(), "detail": str(exe.name)}
+            )
+    except Exception as e:  # noqa: BLE001
+        checks.append(
+            {"name": "playwright_chromium", "ok": False, "detail": f"{type(e).__name__}: {e}"}
+        )
+
+    return {"ok": all(c["ok"] for c in checks), "checks": checks}
 
 
 def login(page, base_url: str = BASE_URL) -> None:

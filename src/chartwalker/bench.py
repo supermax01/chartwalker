@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import importlib
+import inspect
 import json
 import math
 import platform
@@ -26,6 +28,36 @@ class RunMismatch(ValueError):
     """The output directory holds a run made with different settings."""
 
 
+def load_policy_plugin(
+    spec: str,
+    *,
+    model: str | None = None,
+    base_url: str | None = None,
+    task=None,
+    ui=None,
+):
+    """Instantiate an external Policy class referenced by `module:Class`."""
+    if ":" not in spec:
+        raise ValueError(f"plugin agent must be 'module:Class', got {spec!r}")
+    module_name, attr_name = spec.split(":", 1)
+    if not module_name or not attr_name:
+        raise ValueError(f"plugin agent must be 'module:Class', got {spec!r}")
+    mod = importlib.import_module(module_name)
+    cls = getattr(mod, attr_name)
+    available = {"model": model, "base_url": base_url, "task": task, "ui": ui}
+    sig = inspect.signature(cls)
+    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    kwargs = (
+        dict(available)
+        if accepts_var_kw
+        else {k: v for k, v in available.items() if k in sig.parameters}
+    )
+    policy = cls(**kwargs)
+    if not (callable(getattr(policy, "reset", None)) and callable(getattr(policy, "act", None))):
+        raise TypeError(f"{spec!r} returned {type(policy).__name__} without reset() and act()")
+    return policy
+
+
 def make_actor(kind: str, task, *, base_url: str, model: str, max_steps: int, record_dir: Path):
     if kind == "fara":
         from chartwalker.agent.policies.fara import FaraPolicy
@@ -45,6 +77,13 @@ def make_actor(kind: str, task, *, base_url: str, model: str, max_steps: int, re
 
         return skills_actor(
             task, ChatClient(base_url=base_url, model=model), record_dir=record_dir, temperature=0
+        )
+    if ":" in kind:
+        return agent_actor(
+            task,
+            lambda ui: load_policy_plugin(kind, model=model, base_url=base_url, task=task, ui=ui),
+            max_steps=max_steps,
+            record_dir=record_dir,
         )
     raise ValueError(f"unknown agent kind {kind!r}")
 
@@ -105,6 +144,8 @@ def _agent_config(kind: str) -> dict:
         from chartwalker.agent.skills_agent import MAX_TURNS
 
         return {"max_turns": MAX_TURNS}
+    if ":" in kind:
+        return {"viewport": dict(episode.VIEWPORT)}
     return {}
 
 

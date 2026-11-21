@@ -4,6 +4,8 @@ chartwalker list [--markdown]          list tasks (--markdown: the table in docs
 chartwalker run TASK [--actor NAME]    run oracle (default), noop or a control
 chartwalker verify [TASK ...]          oracle must pass, noop and controls must fail
 chartwalker audit [OPTIONS]            audit OpenEMR FHIR coverage, exposure, and UI writes
+chartwalker guard ...                  staging/shadow-EHR commit receipts and rollback
+chartwalker sandbox up|reset|doctor    manage and inspect the local OpenEMR sandbox
 """
 
 from __future__ import annotations
@@ -11,10 +13,12 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
-from chartwalker import episode, tasks
+from chartwalker import episode, sandbox, state, tasks
 
 
 def task_table(tiers: set[int] | None = None) -> str:
@@ -43,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("task", nargs="*")
     v.add_argument("--tier", action="append", type=int, choices=[1, 2, 3], default=None)
     b = sub.add_parser("bench")
-    b.add_argument("agent", choices=["fara", "claude", "skills"])
+    b.add_argument("agent", help="fara, claude, skills, or external module:Class Policy")
     b.add_argument("task", nargs="*")
     b.add_argument("--tier", action="append", type=int, choices=[1, 2, 3], default=None)
     b.add_argument("--repeats", type=int, default=1)
@@ -58,7 +62,116 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument("--json", type=Path, default=None, help="write full JSON audit payload")
     au.add_argument("--inventory", type=Path, default=None, help="export cohort inventory JSON")
     au.add_argument("--fhir-only", action="store_true", help="skip live UI sweeps")
+
+    sb = sub.add_parser("sandbox")
+    sb_sub = sb.add_subparsers(dest="sb_cmd", required=True)
+    sb_sub.add_parser("up")
+    sb_res = sb_sub.add_parser("reset")
+    sb_res.add_argument("--full", action="store_true", help="force full scripts/reset.sh")
+    sb_doc = sb_sub.add_parser("doctor")
+    sb_doc.add_argument("--json", action="store_true")
+
+    gd = sub.add_parser("guard")
+    gd_sub = gd.add_subparsers(dest="gd_cmd", required=True)
+    gd_ck = gd_sub.add_parser("check")
+    gd_ck.add_argument("--allow-pid", action="append", type=int, default=None)
+    gd_ck.add_argument("--read-only", action="store_true")
+    gd_ck.add_argument("--allow-table", action="append", default=None)
+    gd_ck.add_argument("--baseline", choices=["golden", "ckpt"], default="golden")
+    gd_ck.add_argument("--block-corruptions", action="store_true")
+    gd_ck.add_argument("--json", action="store_true")
+    gd_sub.add_parser("checkpoint")
+    gd_rb = gd_sub.add_parser("rollback")
+    gd_rb.add_argument("--golden", action="store_true", help="roll back to openemr_golden")
+    gd_run = gd_sub.add_parser("run")
+    gd_run.add_argument("task")
+    gd_run.add_argument("--actor", default="oracle")
+    gd_run.add_argument("--rollback", action="store_true")
+    gd_run.add_argument("--block-corruptions", action="store_true")
+    gd_run.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+
+    if args.cmd == "sandbox":
+        if args.sb_cmd == "up":
+            subprocess.run(
+                ["docker", "compose", "up", "-d", "--wait"], cwd=sandbox.REPO, check=True
+            )
+            return 0
+        if args.sb_cmd == "reset":
+            t0 = time.monotonic()
+            with sandbox.sandbox_lock():
+                sandbox.reset(full=args.full)
+                sandbox.verify_golden_checksums(state.capture_checksums(), state.NOISE_TABLES)
+            print(f"sandbox reset completed in {time.monotonic() - t0:.2f}s")
+            return 0
+        diag = sandbox.doctor()
+        if args.json:
+            print(json.dumps(diag, indent=2))
+        else:
+            for c in diag["checks"]:
+                mark = "PASS" if c["ok"] else "FAIL"
+                print(f"{mark:4}  {c['name']:22} {c['detail']}")
+        return 0 if diag["ok"] else 1
+
+    if args.cmd == "guard":
+        from chartwalker import guard
+
+        with sandbox.sandbox_lock():
+            if args.gd_cmd == "checkpoint":
+                info = guard.checkpoint("openemr")
+                print(json.dumps(info, indent=2))
+                return 0
+            if args.gd_cmd == "rollback":
+                target = "openemr_golden" if args.golden else guard.CHECKPOINT_SCHEMA
+                restored = guard.rollback(target)
+                print(json.dumps({"target": target, "restored_tables": restored}, indent=2))
+                return 0
+            if args.gd_cmd == "check":
+                base = "openemr_golden" if args.baseline == "golden" else guard.CHECKPOINT_SCHEMA
+                pids = frozenset(args.allow_pid or ())
+                policy = guard.GuardPolicy(
+                    allowed_pids=pids,
+                    restrict_patients=bool(pids),
+                    read_only=args.read_only,
+                    allowed_tables=frozenset(args.allow_table) if args.allow_table else None,
+                    block_ehr_corruptions=args.block_corruptions,
+                )
+                receipt = guard.inspect_changes(policy, action="guard check", baseline_schema=base)
+                print(receipt.to_json() if args.json else receipt.format_text())
+                return 0 if receipt.verdict in ("ALLOW", "WARN") else 1
+
+            # guard run
+            task = tasks.get(args.task)
+            actors = episode.actors(task)
+            if args.actor not in actors:
+                ap.error(f"actor must be one of {', '.join(actors)}")
+            res = episode.run(task, actors[args.actor], args.actor)
+            pids = frozenset({task.patient.pid} if task.patient.pid else ())
+            allowed_tables = (
+                frozenset(task.watched) | task.incidental if task.kind == "write" else None
+            )
+            policy = guard.GuardPolicy(
+                allowed_pids=pids,
+                restrict_patients=bool(pids and task.id != "registration/register-new-patient"),
+                read_only=(task.kind == "read"),
+                allowed_tables=allowed_tables,
+                block_ehr_corruptions=args.block_corruptions,
+                auto_rollback=args.rollback,
+            )
+            receipt = guard.inspect_changes(
+                policy, action=f"{task.id}:{args.actor}", baseline_schema="openemr_golden"
+            )
+            if receipt.verdict == "BLOCK" and args.rollback:
+                restored = guard.rollback("openemr_golden")
+                receipt.verdict = "ROLLBACK"
+                receipt.rolled_back_tables = restored
+            if args.json:
+                print(receipt.to_json())
+            else:
+                print(res.report())
+                print()
+                print(receipt.format_text())
+            return 0 if receipt.verdict in ("ALLOW", "WARN") else 1
 
     if args.cmd == "audit":
         from chartwalker import audit
@@ -79,16 +192,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "bench":
         from chartwalker import bench
+        from chartwalker.agent.actor import slug
 
-        model = (
-            args.model
-            or {
-                "fara": "mlx-community/Fara1.5-9B-8bit",
-                "claude": "claude-sonnet-5-5",
-                "skills": "local",
-            }[args.agent]
-        )
-        out = args.out or Path("runs") / f"{dt.datetime.now():%Y%m%d-%H%M%S}-{args.agent}"
+        builtins = {
+            "fara": "mlx-community/Fara1.5-9B-8bit",
+            "claude": "claude-sonnet-5-5",
+            "skills": "local",
+        }
+        if args.agent not in builtins and ":" not in args.agent:
+            ap.error("agent must be fara, claude, skills, or module:Class")
+        model = args.model or builtins.get(args.agent, args.agent)
+        out = args.out or Path("runs") / f"{dt.datetime.now():%Y%m%d-%H%M%S}-{slug(args.agent)}"
         tiers = set(args.tier) if args.tier else None
         try:
             path = bench.run(
