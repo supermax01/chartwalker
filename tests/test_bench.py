@@ -223,6 +223,8 @@ def test_resume_refuses_changed_manifest_environment(tmp_path, fake_episodes, mo
     base_manifest = bench.manifest(
         "fara", [tasks.TASKS[0].id], repeats=1, base_url=URL, model="m", max_steps=30
     )
+    base_manifest["golden_sha256"] = "abc123"
+    base_manifest["git"] = {"commit": "1111111", "dirty": False}
     monkeypatch.setattr(bench, "manifest", lambda *a, **k: dict(base_manifest))
     bench.run("fara", [tasks.TASKS[0].id], **args)
 
