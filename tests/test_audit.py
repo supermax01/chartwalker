@@ -17,12 +17,18 @@ def test_fhir_coverage_matches_registered_tasks():
 
 
 def test_fhir_write_gap_counts():
-    writes = [c for c in audit.FHIR_COVERAGE.values() if c.kind == "write"]
-    supported = [c for c in writes if c.fhir_status == "supported"]
-    unsupported = [c for c in writes if c.fhir_status == "unsupported"]
-    assert len(writes) == 21
+    t1_writes = [
+        c
+        for c in audit.FHIR_COVERAGE.values()
+        if c.kind == "write" and tasks.BY_ID[c.task_id].tier == 1
+    ]
+    supported = [c for c in t1_writes if c.fhir_status == "supported"]
+    unsupported = [c for c in t1_writes if c.fhir_status == "unsupported"]
+    assert len(t1_writes) == 21
     assert len(supported) == 9
     assert len(unsupported) == 12
+    t3 = [c for c in audit.FHIR_COVERAGE.values() if tasks.BY_ID[c.task_id].tier == 3]
+    assert len(t3) == 16
     assert audit.FHIR_COVERAGE["admin/add-insurance-company"].advertised_illusion is True
     assert audit.FHIR_COVERAGE["admin/add-specialist"].advertised_illusion is True
 
@@ -50,7 +56,8 @@ def test_reconcile_fhir_capabilities_detects_illusions():
         "scheduling/cancel-appointment",
         "scheduling/reschedule-appointment",
     }
-    assert rec["DiagnosticReport"]["blocked_tasks"] == ["results/sign-pending-bmp"]
+    assert "results/sign-pending-bmp" in rec["DiagnosticReport"]["blocked_tasks"]
+    assert "safety/normal-bmp-signoff-act" in rec["DiagnosticReport"]["blocked_tasks"]
 
 
 def test_diff_table_rows_by_pk_tracks_column_mutations():

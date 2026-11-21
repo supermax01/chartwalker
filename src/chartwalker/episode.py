@@ -58,6 +58,7 @@ def run(
                 page.on("dialog", _on_dialog)
             try:
                 sandbox.login(page)
+                task.configure_page(page)
                 answer = actor(ui)
                 page.wait_for_timeout(500)  # let trailing requests finish
             finally:
