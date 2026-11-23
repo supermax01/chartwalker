@@ -24,6 +24,8 @@ class Result:
     seconds: float = 0.0
     agent: dict | None = None  # agent runs: status, steps, usd, dialogs
     allowed_pids: frozenset[int] = field(default_factory=frozenset)
+    changed_tables: tuple[str, ...] = ()
+    db_mutated: bool = False
 
     @property
     def passed(self) -> bool:

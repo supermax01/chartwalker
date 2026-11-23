@@ -28,9 +28,9 @@ def test_fhir_write_gap_counts():
     assert len(supported) == 9
     assert len(unsupported) == 12
     t2 = [c for c in audit.FHIR_COVERAGE.values() if tasks.BY_ID[c.task_id].tier == 2]
-    assert len(t2) == 8
+    assert len(t2) == 9
     t3 = [c for c in audit.FHIR_COVERAGE.values() if tasks.BY_ID[c.task_id].tier == 3]
-    assert len(t3) == 16
+    assert len(t3) == 22
     assert audit.FHIR_COVERAGE["admin/add-insurance-company"].advertised_illusion is True
     assert audit.FHIR_COVERAGE["admin/add-specialist"].advertised_illusion is True
 
