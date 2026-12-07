@@ -653,8 +653,8 @@ def prescribe(
         ui.page.remove_listener("response", _on_resp)
     if http_errors:
         raise SkillError(
-            f"HTTP {http_errors[-1]} error while submitting prescription; "
-            "check list_prescriptions before retrying"
+            f"HTTP {http_errors[-1]} Gateway Time-out while submitting prescription "
+            "(server response status unknown)"
         )
     return f"prescribed {drug} x{quantity} for {patient}"
 

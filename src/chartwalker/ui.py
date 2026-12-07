@@ -22,7 +22,9 @@ class OpenEMR:
         sandbox.assert_local(base_url)
         self.page = page
         self.base = base_url
-        self.dialogs: list[tuple[str, str]] = []
+        self.dialogs: list[dict] | list[tuple[str, str]] = []
+        self.meta: dict = {}
+        self.last_post_errors: list[tuple[int, str]] = []
 
     def pop_alerts(self) -> list[str]:
         """Return and clear native alert messages observed by the scripted handler."""
@@ -103,13 +105,19 @@ class OpenEMR:
         forms close their own tab after saving, so waiting for a navigation alone
         would fail.)"""
         done: list[bool] = []
+        self.last_post_errors = []
 
         def watch(f: Frame) -> None:
             if f == frame:
                 done.append(True)
 
+        def on_resp(resp) -> None:
+            if resp.request.method == "POST" and resp.status >= 500:
+                self.last_post_errors.append((int(resp.status), resp.url))
+
         self.page.on("framenavigated", watch)
         self.page.on("framedetached", watch)
+        self.page.on("response", on_resp)
         try:
             control.click()
             deadline = time.monotonic() + timeout
@@ -120,6 +128,7 @@ class OpenEMR:
         finally:
             self.page.remove_listener("framenavigated", watch)
             self.page.remove_listener("framedetached", watch)
+            self.page.remove_listener("response", on_resp)
         try:
             if not frame.is_detached():
                 frame.wait_for_load_state()

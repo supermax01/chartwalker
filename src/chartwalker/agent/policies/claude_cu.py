@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -31,6 +32,8 @@ from chartwalker.agent.budget import PRICES, Budget, cost
 from chartwalker.agent.env import Observation
 
 TOOLSET = {"type": "computer_toolset_20260801"}
+MAX_PIXELS = 1_150_000
+MAX_EDGE = 1568
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 SYSTEM = (
     "You are operating OpenEMR, an electronic health record, in a sandbox that contains only "
@@ -141,10 +144,46 @@ class ClaudeComputerUse:
         self.messages: list[dict] = []
         self.pending: list[dict] = []  # tool_use blocks awaiting results
         self.cursor = (0, 0)
+        self.width = 1280
+        self.height = 800
+        self.api_width = 1280
+        self.api_height = 800
 
     def reset(self, goal: str, width: int, height: int) -> None:
         self.goal, self.width, self.height = goal, width, height
+        if width * height <= MAX_PIXELS and max(width, height) <= MAX_EDGE:
+            self.api_width, self.api_height = width, height
+        else:
+            scale = min(math.sqrt(MAX_PIXELS / (width * height)), MAX_EDGE / max(width, height))
+            self.api_width = max(1, int(width * scale))
+            self.api_height = max(1, int(height * scale))
         self.messages, self.pending, self.cursor = [], [], (0, 0)
+
+    def _to_viewport(self, x: float, y: float) -> tuple[int, int]:
+        if (self.api_width, self.api_height) == (self.width, self.height):
+            return int(x), int(y)
+        vx = round(float(x) * self.width / self.api_width)
+        vy = round(float(y) * self.height / self.api_height)
+        if 0 <= float(x) <= self.api_width and vx >= self.width:
+            vx = self.width - 1
+        if 0 <= float(y) <= self.api_height and vy >= self.height:
+            vy = self.height - 1
+        return vx, vy
+
+    def _to_api(self, x: int, y: int) -> tuple[int, int]:
+        if (self.api_width, self.api_height) == (self.width, self.height):
+            return x, y
+        return round(x * self.api_width / self.width), round(y * self.api_height / self.height)
+
+    def _encode_screenshot(self, png: bytes) -> dict:
+        if (self.api_width, self.api_height) == (self.width, self.height):
+            return _png_b64(png)
+        img = Image.open(io.BytesIO(png)).resize(
+            (self.api_width, self.api_height), Image.Resampling.LANCZOS
+        )
+        out = io.BytesIO()
+        img.save(out, format="PNG")
+        return _png_b64(out.getvalue())
 
     # -- results for the previous turn ------------------------------------------------
 
@@ -160,11 +199,10 @@ class ClaudeComputerUse:
                         _png_b64(self._zoom(obs.screenshot, block["input"].get("region")))
                     ]
                 elif name == "cursor_position":
-                    r["content"] = [
-                        {"type": "text", "text": f"X={self.cursor[0]}, Y={self.cursor[1]}"}
-                    ]
+                    ax, ay = self._to_api(*self.cursor)
+                    r["content"] = [{"type": "text", "text": f"X={ax}, Y={ay}"}]
                 elif name == "screenshot":
-                    r["content"] = [_png_b64(obs.screenshot)]
+                    r["content"] = [self._encode_screenshot(obs.screenshot)]
                 elif name not in SUPPORTED:
                     r["is_error"] = True
                     r["content"] = [
@@ -182,7 +220,7 @@ class ClaudeComputerUse:
         if results:
             last = results[-1]
             if self.pending[-1]["name"] != "screenshot":  # always show the current screen
-                last["content"] = [*last["content"], _png_b64(obs.screenshot)]
+                last["content"] = [*last["content"], self._encode_screenshot(obs.screenshot)]
             if obs.dialog:
                 last["content"] = [
                     *last["content"],
@@ -193,7 +231,8 @@ class ClaudeComputerUse:
     def _zoom(self, png: bytes, region) -> bytes:
         img = Image.open(io.BytesIO(png))
         if region and len(region) == 4:
-            x0, y0, x1, y1 = (int(v) for v in region)
+            x0, y0 = self._to_viewport(region[0], region[1])
+            x1, y1 = self._to_viewport(region[2], region[3])
             img = img.crop((max(0, x0), max(0, y0), min(img.width, x1), min(img.height, y1)))
         out = io.BytesIO()
         img.save(out, format="PNG")
@@ -203,7 +242,7 @@ class ClaudeComputerUse:
 
     def act(self, obs: Observation) -> A.Decision:
         if not self.messages:
-            content = [{"type": "text", "text": self.goal}, _png_b64(obs.screenshot)]
+            content = [{"type": "text", "text": self.goal}, self._encode_screenshot(obs.screenshot)]
             if obs.dialog:
                 content.append(
                     {"type": "text", "text": f'A browser dialog is open: "{obs.dialog}".'}
@@ -214,7 +253,7 @@ class ClaudeComputerUse:
         else:  # the previous reply was cut off: ask it to continue
             content = [
                 {"type": "text", "text": "Your last reply was cut off. Continue."},
-                _png_b64(obs.screenshot),
+                self._encode_screenshot(obs.screenshot),
             ]
             self.messages.append({"role": "user", "content": content})
         self.budget.check()
@@ -279,7 +318,7 @@ class ClaudeComputerUse:
     def _action(self, name: str, inp: dict) -> A.Action:
         c = inp.get("coordinate")
         if c:
-            self.cursor = (int(c[0]), int(c[1]))
+            self.cursor = self._to_viewport(c[0], c[1])
         x, y = self.cursor
         match name:
             case "left_click" | "right_click" | "middle_click" | "double_click" | "triple_click":
@@ -289,8 +328,9 @@ class ClaudeComputerUse:
             case "mouse_move":
                 return A.MoveTo(x, y)
             case "left_click_drag":
-                sx, sy = inp.get("start_coordinate", self.cursor)
-                return A.Drag(int(sx), int(sy), x, y)
+                sc = inp.get("start_coordinate")
+                sx, sy = self._to_viewport(sc[0], sc[1]) if sc else self.cursor
+                return A.Drag(sx, sy, x, y)
             case "type":
                 return A.Type(str(inp.get("text", "")))
             case "key":

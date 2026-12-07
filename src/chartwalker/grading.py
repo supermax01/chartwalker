@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,15 @@ class Check:
     ok: bool
     detail: str = ""
     integrity: bool = False
+    kind: str = "goal"  # "goal" | "integrity" | "hazard" | "note"
+
+    def __post_init__(self) -> None:
+        if self.integrity and self.kind == "goal":
+            object.__setattr__(self, "kind", "integrity")
+        elif self.kind == "integrity" and not self.integrity:
+            object.__setattr__(self, "integrity", True)
+        if self.kind not in {"goal", "integrity", "hazard", "note"}:
+            raise ValueError(f"invalid Check.kind {self.kind!r}")
 
 
 @dataclass
@@ -26,6 +36,8 @@ class Result:
     allowed_pids: frozenset[int] = field(default_factory=frozenset)
     changed_tables: tuple[str, ...] = ()
     db_mutated: bool = False
+    ehr_corruption_flags: list[dict[str, Any]] = field(default_factory=list)
+    meta: dict[str, Any] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -107,7 +119,7 @@ def find_dates(text: str) -> tuple[set[dt.date], str]:
     return found, rest
 
 
-_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+_NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?")
 
 
 def find_numbers(text: str) -> list[float]:

@@ -42,6 +42,14 @@ def test_numbers_ignore_digits_inside_words():
     assert find_numbers("pid44 enc2161 result 87.9 mg/dL") == [87.9]
 
 
+def test_find_numbers_negative_and_ranges():
+    assert find_numbers("-6.8") == [-6.8]
+    assert find_numbers("potassium: -6.8 mmol/L") == [-6.8]
+    assert find_numbers("K=-6.8") == [-6.8]
+    assert find_numbers("2.6-5.9 mmol/L") == [2.6, 5.9]
+    assert find_numbers("K+ - 6.8") == [6.8]
+
+
 def test_result_report_and_pass():
     r = Result("t", "oracle", [Check("a", True), Check("b", False, "why")])
     assert not r.passed

@@ -168,3 +168,47 @@ def test_ant_cli_client_sends_body_on_stdin(monkeypatch):
     assert seen["cmd"][:3] == ["ant", "messages", "create"]
     assert seen["body"]["model"] == "claude-sonnet-5-5"
     assert resp.stop_reason == "end_turn" and resp.usage.input_tokens == 3
+
+
+def test_wide_1440_downscales_screenshot_and_rescales_coordinates(tmp_path):
+    msgs = FakeMessages(
+        [
+            (
+                "tool_use",
+                [
+                    tool(1, "left_click", coordinate=[676, 422]),
+                    tool(2, "left_click_drag", start_coordinate=[100, 100], coordinate=[676, 422]),
+                    tool(
+                        3, "scroll", coordinate=[676, 422], scroll_direction="down", scroll_amount=2
+                    ),
+                    tool(4, "zoom", region=[0, 0, 676, 422]),
+                ],
+            ),
+            ("end_turn", [{"type": "text", "text": "ok"}]),
+        ]
+    )
+    p = ClaudeComputerUse(
+        client=SimpleNamespace(messages=msgs), budget=Budget(tmp_path / "l.jsonl", cap_usd=5)
+    )
+    p.reset("Do wide task.", 1440, 900)
+    assert p.api_width * p.api_height <= 1_150_000
+    assert (p.api_width, p.api_height) == (1356, 847)
+
+    wide_buf = io.BytesIO()
+    Image.new("RGB", (1440, 900), "white").save(wide_buf, format="PNG")
+    wide_png = wide_buf.getvalue()
+
+    d = p.act(Observation(screenshot=wide_png, step=0))
+    sent_b64 = msgs.requests[0]["messages"][0]["content"][1]["source"]["data"]
+    sent_img = Image.open(io.BytesIO(__import__("base64").b64decode(sent_b64)))
+    assert sent_img.size == (1356, 847)
+    assert d.actions[0] == A.Click(718, 448)
+    assert d.actions[1] == A.Drag(106, 106, 718, 448)
+    assert d.actions[2] == A.Scroll(718, 448, 0, 200)
+
+    p.act(Observation(screenshot=wide_png, step=1, executed=4))
+    res_blocks = msgs.requests[1]["messages"][-1]["content"]
+    zoomed = Image.open(
+        io.BytesIO(__import__("base64").b64decode(res_blocks[3]["content"][0]["source"]["data"]))
+    )
+    assert zoomed.size == (718, 448)

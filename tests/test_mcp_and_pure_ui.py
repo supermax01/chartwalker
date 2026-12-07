@@ -245,10 +245,76 @@ def test_pure_ui_prescribe_raises_on_http_504(monkeypatch):
     monkeypatch.setattr(
         pure_ui, "_open_chart_ui", lambda _ui, _pt, _dob=None: (FakeFrame(), {"pid": 10})
     )
-    with pytest.raises(SkillError, match="HTTP 504"):
+    with pytest.raises(SkillError, match="HTTP 504") as excinfo:
         pure_ui.prescribe(
             FakeUI(), "Cruz Auer", "amoxicillin 500 MG", 21, "1", "capsule", "three times daily"
         )  # type: ignore[arg-type]
+    msg = str(excinfo.value).lower()
+    assert "check list_prescriptions" not in msg and "before retrying" not in msg
+
+
+def test_mcp_tool_exception_propagates_to_guard_and_rolls_back(monkeypatch):
+    ckpt_calls: list[str] = []
+    rb_calls: list[str] = []
+
+    monkeypatch.setattr(
+        guard,
+        "checkpoint",
+        lambda schema="openemr": (
+            ckpt_calls.append(schema)
+            or {"schema": guard.CHECKPOINT_SCHEMA, "tables_copied": [], "total_tables": 286}
+        ),
+    )
+    monkeypatch.setattr(
+        guard,
+        "rollback",
+        lambda target=guard.CHECKPOINT_SCHEMA, *, preserve_audit_log=True: (
+            rb_calls.append(target) or ["lists"]
+        ),
+    )
+    dirty_rcpt = guard.CommitReceipt(
+        verdict="BLOCK",
+        action="mcp:add_allergy",
+        changed_tables=["lists"],
+        view_writes=[],
+        table_violations=[],
+        patient_violations=["added lists row (1,) of pid 3"],
+        ehr_corruption_flags=[],
+        rolled_back_tables=[],
+        diff_summary={},
+    )
+    monkeypatch.setattr(guard, "inspect_changes", lambda *a, **kw: dirty_rcpt)
+
+    def _boom_after_partial_write(*_a, **_kw):
+        raise SkillError("boom after partial write")
+
+    monkeypatch.setitem(pure_ui.PURE_UI_BY_NAME, "add_allergy", _boom_after_partial_write)
+
+    g = guard.ChartwalkerGuard(
+        guard.GuardPolicy(allowed_pids=frozenset({44}), restrict_patients=True, auto_rollback=True)
+    )
+    srv = mcp_server.McpServer(
+        g.policy,
+        ui_factory=lambda: None,  # type: ignore[arg-type]
+        guard_runner=g,
+    )
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(sandbox, "sandbox_lock", nullcontext)
+    resp = srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "add_allergy", "arguments": {"patient": "A", "allergen": "B"}},
+        }
+    )
+    assert resp["result"]["isError"] is True
+    body = json.loads(resp["result"]["content"][0]["text"])
+    assert body["ok"] is False and "boom after partial write" in body["error"]
+    assert body["commit_receipt"]["verdict"] == "ROLLBACK"
+    assert rb_calls == [guard.CHECKPOINT_SCHEMA]
+    assert len(ckpt_calls) == 1  # never advanced checkpoint over failed tool
 
 
 def test_skills_ui_actor_and_manifest(tmp_path):
@@ -271,7 +337,17 @@ def test_skills_ui_actor_and_manifest(tmp_path):
         max_steps=30,
     )
     assert man["agent"] == "skills-ui"
-    assert "max_turns" in man
+    assert man["max_turns"] == "tier-default"
+
+    g_actor = bench.make_actor(
+        "skills-ui-guarded",
+        task,
+        base_url="http://127.0.0.1:8080/v1",
+        model="dummy",
+        max_steps=30,
+        record_dir=tmp_path,
+    )
+    assert callable(getattr(g_actor, "after_setup", None))
 
 
 @pytest.mark.sandbox

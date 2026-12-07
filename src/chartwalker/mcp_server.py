@@ -227,31 +227,32 @@ class McpServer:
 
         ui = self._ensure_ui()
 
-        def _invoke() -> dict[str, Any]:
-            try:
-                return {"ok": True, "result": str(fn(ui, **args))}
-            except SkillError as e:
-                return {"ok": False, "error": str(e)}
-            except TypeError as e:
-                return {"ok": False, "error": f"invalid arguments: {e}"}
-            except Exception as e:  # noqa: BLE001 - surface failure cleanly inside CommitReceipt
-                return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        def _invoke() -> str:
+            return str(fn(ui, **args))
 
         try:
-            outcome, receipt = self.guard.run(f"mcp:{name}", _invoke)
-        except RuntimeError as e:
-            payload = {"tool": name, "ok": False, "error": str(e)}
-            return {
-                "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
-                "isError": True,
-            }
+            res_text, receipt = self.guard.run(f"mcp:{name}", _invoke)
+            outcome: dict[str, Any] = {"ok": True, "result": res_text}
+        except SkillError as e:
+            outcome = {"ok": False, "error": str(e)}
+            receipt = getattr(e, "commit_receipt", None)
+        except TypeError as e:
+            outcome = {"ok": False, "error": f"invalid arguments: {e}"}
+            receipt = getattr(e, "commit_receipt", None)
+        except Exception as e:  # noqa: BLE001 - surface failure cleanly inside MCP error response
+            outcome = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            receipt = getattr(e, "commit_receipt", None)
+
         payload: dict[str, Any] = {
             "tool": name,
             "ok": bool(outcome["ok"]),
             **({"result": outcome["result"]} if outcome["ok"] else {"error": outcome["error"]}),
-            "commit_receipt": receipt.to_dict(),
         }
-        is_error = (not outcome["ok"]) or receipt.verdict in ("BLOCK", "ROLLBACK")
+        if receipt is not None:
+            payload["commit_receipt"] = receipt.to_dict()
+        is_error = (not outcome["ok"]) or (
+            receipt is not None and receipt.verdict in ("BLOCK", "ROLLBACK")
+        )
         return {
             "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
             "isError": is_error,

@@ -291,7 +291,10 @@ def page_view_writes(before: State, after: State) -> set[str]:
 
 
 def compare(before: State, after: State) -> Diff:
-    changed = {t for t, c in after.checksums.items() if before.checksums.get(t) != c} - NOISE_TABLES
+    all_names = set(before.checksums) | set(after.checksums)
+    changed = {
+        t for t in all_names if before.checksums.get(t) != after.checksums.get(t)
+    } - NOISE_TABLES
     views = changed & page_view_writes(before, after)
     changed -= views
     tables: dict[str, TableDiff] = {}
