@@ -4,5 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/restore.sh base
-docker exec -i chartwalker-mysql-1 mariadb -uroot -proot openemr < scenarios/seed.sql
+db=${CHARTWALKER_MYSQL_CONTAINER:-chartwalker-mysql-1}
+db_user=${CHARTWALKER_DB_USER:-root}
+db_pass=${CHARTWALKER_DB_PASS:-root}
+db_name=${CHARTWALKER_DB_NAME:-openemr}
+docker exec -i "$db" mariadb "-u$db_user" "-p$db_pass" "$db_name" < scenarios/seed.sql
 scripts/snapshot.sh golden

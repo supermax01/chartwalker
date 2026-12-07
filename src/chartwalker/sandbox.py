@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 
 import pymysql
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(os.environ.get("CHARTWALKER_REPO", str(Path(__file__).resolve().parents[2]))).resolve()
 LOCK_PATH = Path(tempfile.gettempdir()) / "chartwalker-sandbox.lock"
 _LOCK_STATE = threading.local()
 _LOCK_FILE = None
@@ -262,7 +262,13 @@ def reset(*, full: bool = False) -> None:
     """Restore the golden snapshot (fast in-DB diff reset when available, else scripts/reset.sh)."""
     if not full and fast_reset():
         return
-    subprocess.run([REPO / "scripts" / "reset.sh"], check=True, capture_output=True)
+    script = REPO / "scripts" / "reset.sh"
+    if not script.is_file():
+        raise RuntimeError(
+            f"Sandbox reset script not found at {script}. "
+            "Run from a Chartwalker repository checkout or set CHARTWALKER_REPO."
+        )
+    subprocess.run([script], check=True, capture_output=True)
 
 
 def _check_docker_containers() -> dict[str, Any]:

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import urllib.request
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -786,7 +785,7 @@ def fetch_live_fhir_capabilities(base_url: str = sandbox.BASE_URL) -> dict[str, 
     """Fetch live FHIR R4 CapabilityStatement interactions from the local sandbox."""
     sandbox.assert_local(base_url)
     url = f"{base_url}/apis/default/fhir/metadata"
-    with urllib.request.urlopen(url, timeout=15) as resp:
+    with sandbox.local_urlopen(url, timeout=15) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
     resources = (payload.get("rest") or [{}])[0].get("resource") or []
     return {
@@ -1522,7 +1521,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "### Full 30-task FHIR R4 & proprietary REST map",
+            f"### Full {len(cov)}-task FHIR R4 & proprietary REST map",
             "",
             "| Task | Kind | FHIR R4 status | Resource(s) | Illusion | Standard REST fallback | Notes |",
             "|---|---|---|---|---|---|---|",
@@ -1700,8 +1699,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             "",
             "```sh",
             "uv run chartwalker audit --out docs/ehr-audit.md \\",
-            "  --json research/ehr_audit.json \\",
-            "  --inventory research/cohort_inventory.json",
+            "  --json out/ehr_audit.json \\",
+            "  --inventory out/cohort_inventory.json",
             "```",
             "",
             (

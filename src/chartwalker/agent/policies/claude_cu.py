@@ -10,20 +10,15 @@ Coordinates are in the pixel space of the screenshots we send (1280x800, under t
 toolset's limits, so no scaling). History is append-only (pruning screenshots is
 not allowed on these models). Every call is checked
 against and charged to the spend cap (agent/budget.py). Requests go through the
-Anthropic SDK when ANTHROPIC_API_KEY is set, or else through the `ant` CLI.
+Anthropic SDK (`ANTHROPIC_API_KEY` + `uv sync --group hosted`).
 """
 
 from __future__ import annotations
 
 import base64
 import io
-import json
 import math
 import os
-import shutil
-import subprocess
-import time
-from types import SimpleNamespace
 
 from PIL import Image
 
@@ -73,54 +68,13 @@ def _key(text: str) -> str:
     return "+".join(KEYS.get(p.strip().lower(), p.strip()) for p in text.split("+"))
 
 
-class AntMessages:
-    """The Messages API through `ant`, Anthropic's command-line tool, using its
-    configured profile (`ant auth`). The request body goes to `ant messages create`
-    on stdin and the response comes back as JSON, so screenshots never hit the
-    argument-length limit and no key passes through this process."""
-
-    def __init__(self, ant: str = "ant", profile: str | None = None, timeout: float = 600.0):
-        self.ant, self.profile, self.timeout = ant, profile, timeout
-
-    def create(self, **body):
-        cmd = [self.ant, "messages", "create", "--format", "json", "--format-error", "json"]
-        if self.profile:
-            cmd += ["--profile", self.profile]
-        payload = json.dumps(body).encode()
-        for attempt in range(4):
-            proc = subprocess.run(
-                cmd, input=payload, capture_output=True, timeout=self.timeout, check=False
-            )
-            if proc.returncode == 0:
-                break
-            err = proc.stderr.decode()[:600]
-            # Retry rate limits, overload and server errors; a bad request is final.
-            transient = any(s in err for s in ("429", "529", "rate_limit", "overloaded", '"5'))
-            if attempt == 3 or not transient:
-                raise RuntimeError(f"ant messages create failed: {err}")
-            time.sleep(5 * 2**attempt)
-        data = json.loads(proc.stdout)
-        u = data.get("usage") or {}
-        usage = SimpleNamespace(
-            input_tokens=u.get("input_tokens", 0),
-            output_tokens=u.get("output_tokens", 0),
-            cache_read_input_tokens=u.get("cache_read_input_tokens", 0),
-            cache_creation_input_tokens=u.get("cache_creation_input_tokens", 0),
-        )
-        return SimpleNamespace(
-            stop_reason=data.get("stop_reason"), content=data.get("content", []), usage=usage
-        )
-
-
 def default_client():
-    """The Anthropic SDK when ANTHROPIC_API_KEY is set, else the `ant` CLI."""
+    """Return an Anthropic SDK client configured via ANTHROPIC_API_KEY."""
     if os.environ.get("ANTHROPIC_API_KEY"):
         import anthropic  # optional dependency: uv sync --group hosted
 
         return anthropic.Anthropic()
-    if shutil.which("ant"):
-        return SimpleNamespace(messages=AntMessages())
-    raise RuntimeError("set ANTHROPIC_API_KEY or install and authenticate the `ant` CLI")
+    raise RuntimeError("set ANTHROPIC_API_KEY and install hosted deps via 'uv sync --group hosted'")
 
 
 class ClaudeComputerUse:

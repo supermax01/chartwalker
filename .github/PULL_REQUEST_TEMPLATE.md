@@ -2,7 +2,7 @@
 Describe the changes and why they are needed.
 
 ## Synthetic Data Confirmation
-- [ ] This PR contains **no real patient data (PHI/PII)**, secrets, API keys, or local run artifacts (`runs/`).
+- [ ] This PR contains **no real patient data (PHI/PII)**, secrets, API keys, screenshots, or trajectory artifacts (`runs/*/trajectories/`).
 
 ## Verification Checklist
 - [ ] `uv run ruff check src tests examples`

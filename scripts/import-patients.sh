@@ -8,8 +8,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source config/sandbox.env
 
-oe=chartwalker-openemr-1
-db=chartwalker-mysql-1
+oe=${CHARTWALKER_OPENEMR_CONTAINER:-chartwalker-openemr-1}
+db=${CHARTWALKER_MYSQL_CONTAINER:-chartwalker-mysql-1}
+db_user=${CHARTWALKER_DB_USER:-root}
+db_pass=${CHARTWALKER_DB_PASS:-root}
+db_name=${CHARTWALKER_DB_NAME:-openemr}
 
 echo "$COHORT_SHA256  data/cohort.tar.gz" | shasum -a 256 -c - >/dev/null \
   || { echo "FAIL: data/cohort.tar.gz does not match COHORT_SHA256" >&2; exit 1; }
@@ -18,7 +21,7 @@ tar -xzf data/cohort.tar.gz -C cache/cohort
 src=cache/cohort/ccda
 n_files=$(ls "$src"/*.xml | wc -l | tr -d ' ')
 
-existing=$(docker exec "$db" mariadb -uroot -proot openemr -N -e "select count(*) from patient_data")
+existing=$(docker exec "$db" mariadb "-u$db_user" "-p$db_pass" "$db_name" -N -e "select count(*) from patient_data")
 [[ $existing -eq 0 ]] || { echo "FAIL: patient_data already has $existing rows; start from a fresh install (make clean-sandbox && make sandbox)" >&2; exit 1; }
 
 docker exec "$oe" rm -rf /tmp/chartwalker-ccda
@@ -32,6 +35,6 @@ docker exec -e OPENEMR_ENABLE_CCDA_IMPORT=1 "$oe" su-exec apache php \
   --openemrPath=/var/www/localhost/htdocs/openemr --isDev=true >/dev/null
 docker exec "$oe" rm -rf /tmp/chartwalker-ccda
 
-imported=$(docker exec "$db" mariadb -uroot -proot openemr -N -e "select count(*) from patient_data")
+imported=$(docker exec "$db" mariadb "-u$db_user" "-p$db_pass" "$db_name" -N -e "select count(*) from patient_data")
 echo "patient_data rows: $imported (expected $n_files)"
 [[ $imported -eq $n_files ]] || { echo "FAIL: import count mismatch" >&2; exit 1; }

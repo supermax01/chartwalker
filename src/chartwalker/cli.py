@@ -476,7 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     except (
         pymysql.Error,
         urllib.error.URLError,
-        OSError,
+        ConnectionError,
+        TimeoutError,
         subprocess.CalledProcessError,
     ) as e:
         print(f"chartwalker {args.cmd}: {e}", file=sys.stderr)

@@ -27,7 +27,7 @@ trajectory recorder), `policies/` (adapters).
 | Adapter | Model and serving | Native format |
 |---|---|---|
 | `fara` | Fara-1.5-9B, `mlx-community/Fara1.5-9B-8bit` (MIT), served by mlx-vlm 0.7.12 | thought + `<tool_call>{"name":"computer_use",...}</tool_call>`, coordinates on a 1000×1000 grid |
-| `claude` | Claude Opus 5.5 / Sonnet 5.5 via `computer_toolset_20260801` (`ANTHROPIC_API_KEY` or `ant` CLI + `uv sync --group hosted`) | toolset member calls (auto-scaled back to viewport above 1.15 MP) |
+| `claude` | Claude Opus 5.5 / Sonnet 5.5 via `computer_toolset_20260801` (`ANTHROPIC_API_KEY` + `uv sync --group hosted`) | toolset member calls (auto-scaled back to viewport above 1.15 MP) |
 
 **Fara.** The system prompt, action space and loop conventions follow the
 reference harness (github.com/microsoft/fara, MIT): the task goes with the first
@@ -92,10 +92,10 @@ about 3.8 s per step.
   [examples/custom_policy.py](../examples/custom_policy.py) and
   [examples/python_sdk.py](../examples/python_sdk.py)).
 - **Guarded stdio MCP server (`chartwalker mcp`)**: exposes the 30 `pure_ui`
-  skills plus `guard_status` and `guard_checkpoint` over newline-delimited
-  JSON-RPC 2.0 on stdin/stdout, returning a `CommitReceipt` on every call with
-  optional `--allow-pid`, `--read-only`, `--block-corruptions`, and
-  `--auto-rollback` enforcement (see [guard.md](guard.md)).
+  skills plus read-only `guard_status` (`guard_checkpoint` is disabled by default)
+  over newline-delimited JSON-RPC 2.0 on stdin/stdout, returning a `CommitReceipt`
+  on every call with optional `--allow-pid`, `--read-only`, `--block-corruptions`,
+  and `--auto-rollback` enforcement (see [guard.md](guard.md)).
 
 The model calls tools until it replies without one, and that reply is the
 answer. Skill errors go back to the model as tool results. Both skills tracks are

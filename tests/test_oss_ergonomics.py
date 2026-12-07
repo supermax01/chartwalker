@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -31,7 +32,7 @@ def test_package_metadata_py_typed_and_version():
 
 def test_audit_docstrings_have_no_internal_phase_labels():
     text = Path(audit.__file__).read_text()
-    assert "Phase 3" not in text
+    assert re.search(r"\bPhase\s+\d", text) is None
 
 
 def test_cli_version_and_subcommand_help(capsys):
@@ -99,7 +100,8 @@ def test_cli_unknown_task_suggests_close_matches_and_exits_2(argv, capsys):
     [
         pymysql.OperationalError(2003, "Can't connect to MySQL server"),
         urllib.error.URLError("connection refused"),
-        OSError("socket closed"),
+        ConnectionRefusedError("connection refused"),
+        TimeoutError("timed out"),
         subprocess.CalledProcessError(1, ["docker", "compose", "up"]),
     ],
 )
@@ -113,6 +115,16 @@ def test_cli_sandbox_errors_print_hint_and_exit_1(monkeypatch, capsys, exc):
     err = capsys.readouterr().err
     assert "chartwalker sandbox up" in err
     assert "chartwalker sandbox doctor" in err
+
+
+def test_cli_local_file_error_not_masked_with_sandbox_hint(monkeypatch, capsys):
+    def boom(*_args, **_kwargs):
+        raise FileNotFoundError("no such file")
+
+    monkeypatch.setattr(cli, "_dispatch", boom)
+    with pytest.raises(FileNotFoundError):
+        cli.main(["list"])
+    assert "chartwalker sandbox up" not in capsys.readouterr().err
 
 
 def test_local_urlopen_and_chat_client_bypass_proxy(monkeypatch):
