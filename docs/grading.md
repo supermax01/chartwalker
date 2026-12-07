@@ -119,7 +119,8 @@ use the separate pure-UI skill set (`chartwalker.skills.pure_ui`), which has zer
 database imports or SQL lookups.
 
 For staging / shadow-EHR CI gates and self-hosted OpenEMR runtime verification
-outside episodes, see [Chartwalker Guard](guard.md).
+outside episodes, see [docs/guard.md](guard.md) and
+[docs/architecture.md](architecture.md).
 
 ## OpenEMR behaviours the checkers tolerate
 
@@ -173,7 +174,7 @@ fast.
 
 - **Native dialogs.** `alert()`/`confirm()` never appear in screenshots and block the
   page. Scripted actors accept them; agents get them drawn onto the screenshot and
-  answer them (see agents.md). The clinical-reminder popups that fire on chart open
+  answer them (see [docs/agents.md](agents.md)). The clinical-reminder popups that fire on chart open
   are disabled in the seed.
 - **Tabs are iframes, and some forms are modals.** Pages call `top.restoreSession()`;
   issue forms loaded straight into a tab reload the whole window on save and end the

@@ -65,10 +65,35 @@ uv run chartwalker mcp --allow-pid 44 --auto-rollback
 uv run chartwalker mcp --read-only
 ```
 
+### MCP Client Configuration
+
+Add Chartwalker to any stdio MCP client configuration (see [examples/mcp_client.py](../examples/mcp_client.py) and [examples/README.md](../examples/README.md)):
+
+```json
+{
+  "mcpServers": {
+    "chartwalker": {
+      "command": "uv",
+      "args": [
+        "run",
+        "chartwalker",
+        "mcp",
+        "--allow-pid",
+        "44",
+        "--auto-rollback"
+      ]
+    }
+  }
+}
+```
+
+For the full guarded MCP commit-receipt sequence diagram and isolation boundaries, see [docs/architecture.md](architecture.md).
+
 ## External Policy Plugins (`module:Class`)
 
-External computer-use policies implementing `.reset(goal, width, height)` and `.act(obs)` can be benchmarked directly without editing Chartwalker source. Plugins receive only public metadata (`model`, `base_url`, `task_id`, `goal`), never internal task oracles or Playwright handles:
+External computer-use policies implementing `.reset(goal, width, height)` and `.act(obs)` can be benchmarked directly without editing Chartwalker source. Plugins receive only public metadata (`model`, `base_url`, `task_id`, `goal`), never internal task oracles or Playwright handles (see [examples/custom_policy.py](../examples/custom_policy.py)):
 
 ```sh
+uv run chartwalker bench examples.custom_policy:DemoNoopPolicy --tier 1
 uv run chartwalker bench my_pkg.my_agent:MyPolicy --tier 2 --tier 3 --repeats 3
 ```

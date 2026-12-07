@@ -86,9 +86,11 @@ about 3.8 s per step.
   using a task-agnostic patient-scoped policy (`guard.task_agnostic_policy()`,
   `auto_rollback=True`), surfacing Commit Receipts and `[Guard VERDICT: ...]`
   notes to the agent while preserving raw tool errors.
-- **External `module:Class` policies**: pass `--agent pkg.mod:PolicyClass` to
-  `chartwalker bench` for any class implementing `.reset(goal, width, height)`
-  and `.act(obs)`.
+- **External `module:Class` policies**: pass `pkg.mod:PolicyClass` as the
+  `agent` positional argument to `chartwalker bench` for any class implementing
+  `.reset(goal, width, height)` and `.act(obs)` (see
+  [examples/custom_policy.py](../examples/custom_policy.py) and
+  [examples/python_sdk.py](../examples/python_sdk.py)).
 - **Guarded stdio MCP server (`chartwalker mcp`)**: exposes the 30 `pure_ui`
   skills plus `guard_status` and `guard_checkpoint` over newline-delimited
   JSON-RPC 2.0 on stdin/stdout, returning a `CommitReceipt` on every call with
@@ -117,8 +119,8 @@ The client refuses non-local base URLs.
 
 ```sh
 uv run chartwalker bench fara --model mlx-community/Fara1.5-9B-8bit --tier 1 --repeats 3
-uv run chartwalker bench skills-ui --base-url http://127.0.0.1:8081/v1 --model my-8b
-uv run chartwalker bench my_pkg.policy:MyAgent --tier 2 --tier 3
+uv run chartwalker bench skills-ui --base-url http://127.0.0.1:8081/v1 --model twil-8b-q4
+uv run chartwalker bench examples.custom_policy:DemoNoopPolicy --tier 1
 uv run chartwalker bench claude --model claude-sonnet-5-5 TASK_ID ...   # needs ANTHROPIC_API_KEY
 uv run chartwalker mcp --allow-pid 44 --auto-rollback                 # guarded stdio MCP server
 uv run chartwalker report runs/<run>/results.jsonl
@@ -165,4 +167,6 @@ than mixed into the run.
   actions).
 
 Repeats of one task are not independent, and several tasks share patients, so the
-intervals are optimistic.
+intervals are optimistic. See [docs/architecture.md](architecture.md),
+[docs/grading.md](grading.md), and [docs/guard.md](guard.md) for the full execution
+and verification pipeline.
