@@ -11,7 +11,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 
-from chartwalker.sandbox import assert_local
+from chartwalker.sandbox import assert_local, local_urlopen
 
 
 def image_part(png: bytes) -> dict:
@@ -40,7 +40,7 @@ class ChatClient:
             headers={"Content-Type": "application/json"},
         )
         t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+        with local_urlopen(req, timeout=self.timeout) as resp:
             data = json.load(resp)
         self.last_usage = data.get("usage") or {}
         return data["choices"][0]["message"], time.monotonic() - t0

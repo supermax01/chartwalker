@@ -9,6 +9,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -28,16 +29,36 @@ _LOCK_STATE = threading.local()
 _LOCK_FILE = None
 _LOCK_GUARD = threading.RLock()
 
-BASE_URL = "http://127.0.0.1:8300"
-OE_USER = "admin"
-OE_PASS = "pass"
 
+def assert_local(url: str) -> None:
+    """Refuse to point anything at a non-local host."""
+    host = urlparse(url).hostname
+    if host not in {"127.0.0.1", "localhost"}:
+        raise RuntimeError(f"Chartwalker only talks to the local sandbox, not {host!r}")
+
+
+def local_urlopen(url_or_req: str | urllib.request.Request, *, timeout: float = 5.0):
+    """Open a local HTTP(S) URL or Request, bypassing HTTP_PROXY/HTTPS_PROXY."""
+    url = url_or_req.full_url if isinstance(url_or_req, urllib.request.Request) else url_or_req
+    assert_local(url)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return opener.open(url_or_req, timeout=timeout)
+
+
+BASE_URL = os.environ.get("CHARTWALKER_BASE_URL", "http://127.0.0.1:8300")
+assert_local(BASE_URL)
+OE_USER = os.environ.get("CHARTWALKER_OE_USER", "admin")
+OE_PASS = os.environ.get("CHARTWALKER_OE_PASS", "pass")
+OPENEMR_CONTAINER = os.environ.get("CHARTWALKER_OPENEMR_CONTAINER", "chartwalker-openemr-1")
+
+_DB_HOST = os.environ.get("CHARTWALKER_DB_HOST", "127.0.0.1")
+assert_local(f"http://{_DB_HOST}")
 DB = {
-    "host": "127.0.0.1",
-    "port": 8320,
-    "user": "root",
-    "password": "root",
-    "database": "openemr",
+    "host": _DB_HOST,
+    "port": int(os.environ.get("CHARTWALKER_DB_PORT", "8320")),
+    "user": os.environ.get("CHARTWALKER_DB_USER", "root"),
+    "password": os.environ.get("CHARTWALKER_DB_PASS", "root"),
+    "database": os.environ.get("CHARTWALKER_DB_NAME", "openemr"),
 }
 
 
@@ -49,13 +70,6 @@ BROWSER_ARGS = [
     "--proxy-bypass-list=127.0.0.1;localhost",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
 ]
-
-
-def assert_local(url: str) -> None:
-    """Refuse to point anything at a non-local host."""
-    host = urlparse(url).hostname
-    if host not in {"127.0.0.1", "localhost"}:
-        raise RuntimeError(f"Chartwalker only talks to the local sandbox, not {host!r}")
 
 
 @contextmanager
@@ -210,7 +224,7 @@ def clear_php_sessions() -> None:
         [
             "docker",
             "exec",
-            "chartwalker-openemr-1",
+            OPENEMR_CONTAINER,
             "sh",
             "-c",
             "rm -f /tmp/sess_* /var/lib/php*/sess_* 2>/dev/null; true",
@@ -292,17 +306,14 @@ def doctor() -> dict[str, Any]:
 
     # Web HTTP check
     try:
-        assert_local(BASE_URL)
-        with urllib.request.urlopen(
-            f"{BASE_URL}/interface/login/login.php?site=default", timeout=5
-        ) as r:
+        with local_urlopen(f"{BASE_URL}/interface/login/login.php?site=default", timeout=5) as r:
             checks.append({"name": "web_http", "ok": r.status == 200, "detail": f"HTTP {r.status}"})
     except Exception as e:  # noqa: BLE001
         checks.append({"name": "web_http", "ok": False, "detail": f"{type(e).__name__}: {e}"})
 
     # FHIR CapabilityStatement check
     try:
-        with urllib.request.urlopen(f"{BASE_URL}/apis/default/fhir/metadata", timeout=5) as r:
+        with local_urlopen(f"{BASE_URL}/apis/default/fhir/metadata", timeout=5) as r:
             meta = json.loads(r.read().decode("utf-8"))
         ok_fhir = r.status == 200 and meta.get("resourceType") == "CapabilityStatement"
         checks.append(
