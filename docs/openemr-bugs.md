@@ -1,10 +1,8 @@
-# OpenEMR 8.5.0 Upstream Bug Report Drafts
+# Observed OpenEMR 8.5.0 Upstream Defects
 
-> **Status:** Local drafts only — **not yet submitted** to OpenEMR upstream.
->
-> All five findings below were reproduced locally against unmodified OpenEMR `8.5.0`
-> (`compose.yaml` pinned digest) via whole-database `CHECKSUM TABLE` and row-level diffs
-> (`uv run chartwalker audit`).
+> **Note:** Observed OpenEMR `8.5.0` upstream defects reproduced locally against
+> the unmodified pinned container image (`compose.yaml`) via whole-database
+> `CHECKSUM TABLE` and row-level diffs (`uv run chartwalker audit`).
 
 ---
 

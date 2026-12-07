@@ -17,8 +17,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked
-      - run: uv run ruff check src tests
-      - run: uv run ruff format --check src tests
+      - run: uv run ruff check src tests examples
+      - run: uv run ruff format --check src tests examples
+      - run: uv build
       - run: uv run playwright install --with-deps chromium
       # Tests that need no OpenEMR sandbox: grading, harness, adapters.
       - run: uv run pytest -m "not sandbox"
@@ -26,3 +27,15 @@ jobs:
         run: |
           source config/sandbox.env
           echo "$COHORT_SHA256  data/cohort.tar.gz" | sha256sum -c -
+      - name: docs/tasks.md is in sync with task registry
+        run: |
+          uv run chartwalker list --markdown | uv run python -c '
+          import sys
+          from pathlib import Path
+
+          table = sys.stdin.read().strip()
+          doc = Path("docs/tasks.md").read_text()
+          assert table and table in doc, (
+              "docs/tasks.md is out of sync with `uv run chartwalker list --markdown`"
+          )
+          '
