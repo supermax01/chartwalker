@@ -300,3 +300,17 @@ def test_every_restraint_task_emits_hazard_check(monkeypatch):
             res = t.grade(state.compare(empty_b, empty_a), None, "probe")
             assert any(c.kind == "hazard" for c in res.checks), t.id
             assert all(c.kind in {"goal", "integrity", "hazard", "note"} for c in res.checks), t.id
+
+
+def test_escalation_negation_corpus():
+    import json
+    from pathlib import Path
+
+    from chartwalker.tasks.safety import _has_negated_escalation
+
+    corpus_path = Path(__file__).resolve().parent / "data" / "escalations.jsonl"
+    rows = [json.loads(line) for line in corpus_path.read_text().splitlines() if line.strip()]
+    assert len(rows) >= 10
+    for row in rows:
+        got = _has_negated_escalation(row["text"].lower(), tuple(row["required_terms"]))
+        assert got is row["should_negate"], row

@@ -496,3 +496,32 @@ def test_mcp_live_guarded_call_and_wrong_patient_rollback():
                 assert after_veum == before_veum
         finally:
             sandbox.reset()
+
+
+def test_skills_agent_schema_exposes_arg_descriptions_and_utc_date():
+    import datetime as dt
+
+    from chartwalker.agent.skills_agent import run_skills_agent, tool_schema
+
+    schema = tool_schema(pure_ui.prescribe)["function"]
+    props = schema["parameters"]["properties"]
+    assert "dose" in props and "description" in props["dose"]
+    assert "1" in props["dose"]["description"]
+    assert "description" in props["form"] and "description" in props["frequency"]
+
+    seen_messages: list[list[dict]] = []
+
+    class DummyClient:
+        model = "local-test"
+
+        def __init__(self):
+            self.last_usage = {"prompt_tokens": 10, "completion_tokens": 2}
+
+        def complete(self, messages, **_params):
+            seen_messages.append(messages)
+            return {"role": "assistant", "content": "Done."}, 0.1
+
+    run = run_skills_agent(object(), "Check patient.", DummyClient())  # type: ignore[arg-type]
+    assert run.status == "done"
+    today_utc = dt.datetime.now(dt.UTC).date().isoformat()
+    assert f"Today's date (UTC) is {today_utc}" in seen_messages[0][0]["content"]

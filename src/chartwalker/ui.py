@@ -104,17 +104,28 @@ class OpenEMR:
         or is closed. Either means the server has handled the request. (Some OpenEMR
         forms close their own tab after saving, so waiting for a navigation alone
         would fail.)"""
+        before_base = frame.url.split("#", 1)[0]
         done: list[bool] = []
+        saw_post: list[bool] = []
         self.last_post_errors = []
 
         def watch(f: Frame) -> None:
-            if f == frame:
-                done.append(True)
+            if f != frame:
+                return
+            # Ignore same-document hash clicks (e.g. `<a id="save" href="#">`) before JS POSTs.
+            if not saw_post and "#" in f.url and f.url.split("#", 1)[0] == before_base:
+                return
+            done.append(True)
+
+        def on_req(req) -> None:
+            if req.method == "POST":
+                saw_post.append(True)
 
         def on_resp(resp) -> None:
             if resp.request.method == "POST" and resp.status >= 500:
                 self.last_post_errors.append((int(resp.status), resp.url))
 
+        self.page.on("request", on_req)
         self.page.on("framenavigated", watch)
         self.page.on("framedetached", watch)
         self.page.on("response", on_resp)
@@ -126,6 +137,7 @@ class OpenEMR:
                     raise TimeoutError(f"no response after submitting in {frame.url}")
                 self.page.wait_for_timeout(100)
         finally:
+            self.page.remove_listener("request", on_req)
             self.page.remove_listener("framenavigated", watch)
             self.page.remove_listener("framedetached", watch)
             self.page.remove_listener("response", on_resp)

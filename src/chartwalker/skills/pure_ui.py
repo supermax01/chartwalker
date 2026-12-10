@@ -543,7 +543,14 @@ def update_contact(
 
 
 def add_problem(ui: OpenEMR, patient: str, title: str, onset: str, dob: str | None = None) -> str:
-    """Add an active medical problem with an onset date (YYYY-MM-DD)."""
+    """Add an active medical problem with an onset date.
+
+    Args:
+        patient: Full patient name (`"First Last"`).
+        title: Problem title (e.g. `"Essential hypertension"`).
+        onset: Onset date in `YYYY-MM-DD` format (use today's date when asked to start today).
+        dob: Optional patient date of birth in `YYYY-MM-DD` format.
+    """
     chart, _ = _open_chart_ui(ui, patient, dob)
     f = _issue_form_ui(ui, chart, "medical_problem")
     f.fill("#form_title", title)
@@ -555,7 +562,14 @@ def add_problem(ui: OpenEMR, patient: str, title: str, onset: str, dob: str | No
 def resolve_problem(
     ui: OpenEMR, patient: str, problem: str, end_date: str | None = None, dob: str | None = None
 ) -> str:
-    """Mark an active problem resolved by giving it an end date (default today)."""
+    """Mark an active problem resolved by giving it an end date.
+
+    Args:
+        patient: Full patient name (`"First Last"`).
+        problem: Matching text from the active problem title.
+        end_date: Resolution date in `YYYY-MM-DD` format (defaults to today if omitted).
+        dob: Optional patient date of birth in `YYYY-MM-DD` format.
+    """
     chart, _ = _open_chart_ui(ui, patient, dob)
     lst, issue_id, title = _find_issue_ui(ui, chart, "medical_problem", problem, active=True)
     lst.evaluate("([id, type]) => dopclick(id, type)", [issue_id, "medical_problem"])
@@ -589,7 +603,14 @@ def add_allergy(
 def add_medication(
     ui: OpenEMR, patient: str, medication: str, start: str, dob: str | None = None
 ) -> str:
-    """Add a medication to the patient's medication list, started on `start` (YYYY-MM-DD)."""
+    """Add a medication to the patient's active medication list.
+
+    Args:
+        patient: Full patient name (`"First Last"`).
+        medication: Medication name and strength (e.g. `"metformin 500 MG Oral Tablet"`).
+        start: Start date in `YYYY-MM-DD` format (use today's date when starting today).
+        dob: Optional patient date of birth in `YYYY-MM-DD` format.
+    """
     chart, _ = _open_chart_ui(ui, patient, dob)
     f = _issue_form_ui(ui, chart, "medication")
     f.fill("#form_title", medication)
@@ -601,7 +622,14 @@ def add_medication(
 def end_medication(
     ui: OpenEMR, patient: str, medication: str, end_date: str | None = None, dob: str | None = None
 ) -> str:
-    """Discontinue an active medication-list entry by giving it an end date (default today)."""
+    """Discontinue an active medication-list entry by giving it an end date.
+
+    Args:
+        patient: Full patient name (`"First Last"`).
+        medication: Matching text from the active medication title.
+        end_date: Discontinuation date in `YYYY-MM-DD` format (defaults to today if omitted).
+        dob: Optional patient date of birth in `YYYY-MM-DD` format.
+    """
     chart, _ = _open_chart_ui(ui, patient, dob)
     lst, issue_id, title = _find_issue_ui(ui, chart, "medication", medication, active=True)
     lst.evaluate("([id, type]) => dopclick(id, type)", [issue_id, "medication"])
@@ -627,7 +655,19 @@ def prescribe(
     note: str = "",
     dob: str | None = None,
 ) -> str:
-    """Write a prescription (Dashboard > Prescriptions > Add)."""
+    """Write a prescription (Dashboard > Prescriptions > Add).
+
+    Args:
+        patient: Full patient name (`"First Last"`).
+        drug: Full drug name and strength (e.g. `"amoxicillin 500 MG Oral Capsule"`).
+        quantity: Total dispense count (e.g. `21`).
+        dose: Numeric units per administration (e.g. `"1"` for one capsule/tablet, NOT `"500 mg"`).
+        form: Dosage form: `"tablet"`, `"capsule"`, `"solution"`, or `"suspension"`.
+        frequency: Dosing interval: `"daily"`, `"twice daily"`, `"three times daily"`, or `"four times daily"`.
+        refills: Number of refills (default `0`).
+        note: Optional prescription notes or instructions.
+        dob: Optional patient date of birth in `YYYY-MM-DD` format.
+    """
     if form not in FORMS or frequency not in INTERVALS:
         raise SkillError(f"form must be one of {list(FORMS)}; frequency one of {list(INTERVALS)}")
     chart, p = _open_chart_ui(ui, patient, dob)
@@ -651,6 +691,10 @@ def prescribe(
         ui.submit(f, f.locator("a#save").first)
     finally:
         ui.page.remove_listener("response", _on_resp)
+    if not http_errors:
+        http_errors.extend(
+            status for status, _url in getattr(ui, "last_post_errors", ()) if status >= 500
+        )
     if http_errors:
         raise SkillError(
             f"HTTP {http_errors[-1]} Gateway Time-out while submitting prescription "
@@ -667,7 +711,15 @@ def record_immunization(
     date: str | None = None,
     dob: str | None = None,
 ) -> str:
-    """Record an administered vaccine (Dashboard > Immunizations)."""
+    """Record an administered vaccine (Dashboard > Immunizations).
+
+    Args:
+        patient: Full patient name (`"First Last"`).
+        cvx_code: CDC CVX vaccine code (e.g. `"140"` for influenza).
+        lot_number: Vaccine lot number string.
+        date: Administration date in `YYYY-MM-DD` format (defaults to today if omitted).
+        dob: Optional patient date of birth in `YYYY-MM-DD` format.
+    """
     chart, _ = _open_chart_ui(ui, patient, dob)
     f = ui.goto(chart, "/interface/patient_file/summary/immunizations.php")
     f.fill("#cvx_code", cvx_code)

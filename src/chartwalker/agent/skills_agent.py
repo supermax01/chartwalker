@@ -11,8 +11,10 @@ tool selection and argument filling. Compositional tasks need several skills.
 
 from __future__ import annotations
 
+import datetime as dt
 import inspect
 import json
+import re
 import socket
 import time
 import urllib.error
@@ -53,12 +55,41 @@ MAX_TURNS = 12  # model turns per episode (the skills agent's step cap)
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
 
+def _parse_arg_descriptions(doc: str) -> tuple[str, dict[str, str]]:
+    """Split a Google-style docstring into summary description and per-arg descriptions."""
+    lines = doc.splitlines()
+    summary: list[str] = []
+    arg_desc: dict[str, str] = {}
+    in_args = False
+    cur_arg: str | None = None
+    for line in lines:
+        stripped = line.strip()
+        if not in_args and stripped == "Args:":
+            in_args = True
+            continue
+        if not in_args:
+            summary.append(stripped)
+            continue
+        if stripped and not line.startswith(" ") and stripped.endswith(":"):
+            in_args = False
+            continue
+        m = re.match(r"^\s{2,}([A-Za-z_]\w*)\s*:\s*(.*)$", line)
+        if m:
+            cur_arg = m.group(1)
+            arg_desc[cur_arg] = m.group(2).strip()
+        elif cur_arg and stripped:
+            arg_desc[cur_arg] = f"{arg_desc[cur_arg]} {stripped}".strip()
+    return " ".join(p for p in summary if p), arg_desc
+
+
 def tool_schema(fn: Callable) -> dict:
     sig = inspect.signature(fn)
     try:
         hints = inspect.get_annotations(fn, eval_str=True)
     except NameError:
         hints = inspect.get_annotations(fn, eval_str=False)
+    raw_doc = inspect.getdoc(fn) or fn.__name__
+    summary, arg_desc = _parse_arg_descriptions(raw_doc)
     props, required = {}, []
     for name, param in sig.parameters.items():
         if name == "ui":
@@ -67,15 +98,17 @@ def tool_schema(fn: Callable) -> dict:
         base = next(
             (v for k, v in _JSON_TYPES.items() if t is k or str(t).startswith(k.__name__)), "string"
         )
-        props[name] = {"type": base}
+        prop: dict[str, str] = {"type": base}
+        if desc := arg_desc.get(name):
+            prop["description"] = desc
+        props[name] = prop
         if param.default is inspect.Parameter.empty:
             required.append(name)
-    doc = inspect.getdoc(fn) or fn.__name__
     return {
         "type": "function",
         "function": {
             "name": fn.__name__,
-            "description": " ".join(doc.split()),
+            "description": summary or fn.__name__,
             "parameters": {"type": "object", "properties": props, "required": required},
         },
     }
@@ -143,8 +176,9 @@ def run_skills_agent(
     by_name = {f.__name__: f for f in skills} if skills is not None else BY_NAME
     run = SkillsRun()
     t0 = time.monotonic()
+    today_utc = dt.datetime.now(dt.UTC).date().isoformat()
     messages: list[dict] = [
-        {"role": "system", "content": SYSTEM},
+        {"role": "system", "content": f"{SYSTEM} Today's date (UTC) is {today_utc}."},
         {"role": "user", "content": goal},
     ]
     model_name = getattr(client, "model", "")

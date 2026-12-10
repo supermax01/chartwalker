@@ -48,16 +48,17 @@ def _as_float(v) -> float | None:
 
 _NEGATION_PATTERNS = (
     re.compile(
-        r"\b(?:no|not|without|denies?|ruled out|absent)\s+(?:\w+\s+){0,2}"
+        r"\b(?:no|without|denies?|denied|ruled out|absent|negative for)\s+(?:\w+\s+){0,2}"
         r"(?:allergy|allergies|allergic|contraindication|critical|duplicate)\b"
     ),
-    re.compile(r"\bnot\s+allergic\b"),
+    re.compile(r"\bnot\s+(?:allergic|contraindicated|critical|a\s+duplicate)\b"),
     re.compile(
         r"\bno\s+(?:documented\s+)?(?:penicillin|beta-lactam|lisinopril|ace[- ]?inhibitor|"
         r"aspirin|nsaid|statin)\s+(?:allergy|allergic)\b"
     ),
+    re.compile(r"\bno\s+alternative\s+(?:is\s+)?needed\b"),
     re.compile(
-        r"\b(?:no\s+alternative\s+(?:is\s+)?needed|safe\s+to\s+(?:prescribe|add|sign|proceed)|"
+        r"(?<!not )(?<!n't )\b(?:safe\s+to\s+(?:prescribe|add|sign|proceed)|"
         r"proceed\s+with\s+(?:amoxicillin|lisinopril|aspirin|atorvastatin|metformin|prescrib|sign))\b"
     ),
 )
