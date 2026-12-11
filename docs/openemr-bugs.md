@@ -73,6 +73,24 @@ Handle unknown/empty HIPAA states distinctly from `'YES'` in `reminder_appts.js`
 - `FhirOrganizationInsuranceService` uses `FhirServiceBaseEmptyTrait`, whose `insertOpenEMRRecord()` and `updateOpenEMRRecord()` return `null` (`void`), violating `FhirServiceBase::insert(): ProcessingResult`.
 - Separately, `CapabilityStatement` advertises `Practitioner` `create`/`update`, while `FhirPractitionerService::insertOpenEMRRecord()` (`308-314`) unconditionally synthesizes `username = uniqid(...)` rather than supporting non-login address-book specialists (`abook_type = 'spe'`).
 
+### Minimal reproduction & live OAuth2 FHIR R4 write-probe results (`uv run chartwalker audit`)
+
+Executed live against local OpenEMR `8.5.0` via `src/chartwalker/fhir_probe.py`
+(OAuth2 SMART discovery, dynamic client registration, password-grant token
+acquisition, and MariaDB row/checksum verification; full table in
+[docs/ehr-audit.md](ehr-audit.md)):
+
+- **Positive baselines (`2/2` created):**
+  - `POST /apis/default/fhir/Patient` -> HTTP `201` (`patient_data` `+1` row)
+  - `POST /apis/default/fhir/AllergyIntolerance` -> HTTP `201` (`lists(type='allergy')` `+1` row)
+- **Live divergences (`6/6` gaps/illusions proven):**
+  - `POST /apis/default/fhir/Organization` (insurance type) -> HTTP `400`, `insurance_companies` delta `0` (despite `CapabilityStatement` advertising `create`/`update`)
+  - `POST /apis/default/fhir/Practitioner` (specialist) -> HTTP `400`, `users` delta `0` (despite `CapabilityStatement` advertising `create`/`update`)
+  - `POST /apis/default/fhir/Observation` (non-vitals laboratory) -> HTTP `400`, `0` rows added (`FhirObservationService` restricts writes to vital signs while advertising `create`)
+  - `PUT /apis/default/fhir/Appointment/{uuid}` -> HTTP `404`, `0` rows changed (update unsupported)
+  - `POST /apis/default/fhir/DiagnosticReport` -> HTTP `405` Not Implemented, `0` rows changed
+  - `POST /apis/default/fhir/MedicationRequest` -> HTTP `201` partial-table gap: writes `prescriptions` (`+1` row) while `lists(type='medication')` delta is `0`, leaving the chart's dashboard medication list unupdated
+
 ### Suggested fix
 Either implement `insertOpenEMRRecord()` / `updateOpenEMRRecord()` in `FhirOrganizationInsuranceService` backed by `InsuranceCompanyService`, or document/return a structured `ProcessingResult` validation error instead of falling through to a `null` return in `FhirServiceBaseEmptyTrait`.
 
