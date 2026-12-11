@@ -289,7 +289,35 @@ def _find_issue_ui(
 
 def _save_issue(ui: OpenEMR, f: Frame) -> None:
     ui.page.keyboard.press("Escape")
-    ui.submit(f, f.locator("button[name=form_save]"))
+    http_errors: list[tuple[int, str]] = []
+    page_events = hasattr(ui.page, "on") and hasattr(ui.page, "remove_listener")
+
+    def _on_resp(resp) -> None:
+        if (
+            resp.request.method == "POST"
+            and "add_edit_issue.php" in resp.url
+            and resp.status >= 400
+        ):
+            http_errors.append((int(resp.status), resp.url))
+
+    if page_events:
+        ui.page.on("response", _on_resp)
+    try:
+        ui.submit(f, f.locator("button[name=form_save]"))
+    finally:
+        if page_events:
+            ui.page.remove_listener("response", _on_resp)
+
+    errors = http_errors or [
+        (int(status), url)
+        for status, url in getattr(ui, "last_post_errors", ())
+        if int(status) >= 400
+    ]
+    if errors:
+        status, url = errors[-1]
+        raise SkillError(
+            f"issue save failed with HTTP {status} ({url}); check the patient's chart before retrying"
+        )
 
 
 def _todays_encounter_ui(ui: OpenEMR, patient: str, dob: str | None) -> Frame:
