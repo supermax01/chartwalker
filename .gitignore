@@ -62,3 +62,4 @@ htmlcov/
 
 # Benchmark outputs (trajectories/screenshots stay untracked; curated run manifests & results.jsonl may be tracked)
 /runs/
+site/
