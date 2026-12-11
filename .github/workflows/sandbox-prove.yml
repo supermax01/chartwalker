@@ -1,0 +1,37 @@
+name: sandbox-prove
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - run: uv run playwright install --with-deps chromium
+      - name: Start OpenEMR sandbox
+        run: uv run chartwalker sandbox up
+      - name: Run sandbox doctor
+        run: uv run chartwalker sandbox doctor
+      - name: Run live proof suites
+        run: uv run chartwalker prove --json proof-receipt.json
+      - name: Upload proof receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-receipt
+          path: proof-receipt.json
+          if-no-files-found: warn
+      - name: Tear down sandbox
+        if: always()
+        run: uv run chartwalker sandbox down -v
