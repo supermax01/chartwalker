@@ -39,3 +39,7 @@ jobs:
               "docs/tasks.md is out of sync with `uv run chartwalker list --markdown`"
           )
           '
+      - name: README.md metrics match committed runs and registry
+        run: uv run chartwalker metrics --check-readme
+      - name: static portal builds cleanly
+        run: uv run chartwalker portal --out /tmp/cw-site && test -f /tmp/cw-site/index.html && test -f /tmp/cw-site/data.json && rm -rf /tmp/cw-site

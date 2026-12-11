@@ -407,3 +407,26 @@ def test_pages_workflow_and_gitignore():
     assert deploy["environment"]["name"] == "github-pages"
     deploy_step = next(s for s in deploy["steps"] if s.get("uses") == "actions/deploy-pages@v4")
     assert deploy_step["id"] == "deployment"
+
+
+def test_generate_portal_end_to_end_real_repo(tmp_path: Path):
+    out_dir = tmp_path / "site"
+    receipt = portal.generate_portal(out_dir)
+
+    assert receipt["tasks"] == 77
+    assert receipt["runs"] >= 6
+
+    data_path = out_dir / "data.json"
+    index_path = out_dir / "index.html"
+    data_text = data_path.read_text(encoding="utf-8")
+    html_text = index_path.read_text(encoding="utf-8")
+
+    assert "/Users/" not in data_text
+    assert "/Users/" not in html_text
+    assert not re.search(r"<script\b[^>]*\bsrc\s*=\s*[\"']?https?://", html_text, re.IGNORECASE)
+    assert not re.search(r"<link\b[^>]*\bhref\s*=\s*[\"']?https?://", html_text, re.IGNORECASE)
+
+    data = json.loads(data_text)
+    assert data["counts"]["tasks_total"] == 77
+    assert len(data["tasks"]) == 77
+    assert len(data["runs"]) == receipt["runs"]

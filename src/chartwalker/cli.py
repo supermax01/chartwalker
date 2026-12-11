@@ -7,6 +7,8 @@ chartwalker prove [OPTIONS]                  run sandbox doctor and live proof s
 chartwalker bench AGENT [TASK ...]          benchmark an agent or policy across tasks
 chartwalker report RESULTS                   summarize a benchmark results.jsonl file
 chartwalker rescore RESULTS [--out PATH]     re-grade saved episode evidence offline
+chartwalker metrics [OPTIONS]                emit suite metrics JSON/Markdown or check README
+chartwalker portal [--out PATH]              build self-contained static HTML/JSON explorer
 chartwalker audit [OPTIONS]                  audit OpenEMR FHIR coverage, exposure, and UI writes
 chartwalker guard ...                        staging/shadow-EHR commit receipts and rollback
 chartwalker mcp [OPTIONS]                    guarded stdio JSON-RPC 2.0 MCP server (pure-UI tools)
@@ -193,6 +195,42 @@ def _build_parser() -> argparse.ArgumentParser:
     rs.add_argument("results", type=Path, help="path to results.jsonl")
     rs.add_argument("--out", type=Path, default=None, help="write rescored results.jsonl to PATH")
     rs.add_argument("--json", action="store_true", help="output rescore summary as JSON")
+
+    mt = sub.add_parser(
+        "metrics",
+        help="emit benchmark suite metrics or verify README.md sync",
+        description="Aggregate committed runs and task/FHIR counts, or check README.md for drift.",
+    )
+    mt.add_argument(
+        "--runs-dir",
+        type=Path,
+        default=None,
+        help="directory containing run subdirectories (defaults to runs/)",
+    )
+    mt.add_argument("--json", action="store_true", help="output suite snapshot as JSON")
+    mt.add_argument(
+        "--check-readme",
+        action="store_true",
+        help="verify README.md metrics match committed runs and task registry",
+    )
+
+    pt = sub.add_parser(
+        "portal",
+        help="generate static GitHub Pages HTML/JSON explorer",
+        description="Generate a self-contained static HTML and JSON explorer in --out.",
+    )
+    pt.add_argument(
+        "--out",
+        type=Path,
+        default=Path("site"),
+        help="output directory for static portal (default: site)",
+    )
+    pt.add_argument(
+        "--runs-dir",
+        type=Path,
+        default=None,
+        help="directory containing run subdirectories (defaults to runs/)",
+    )
 
     au = sub.add_parser(
         "audit",
@@ -574,6 +612,43 @@ def _dispatch(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         summary = rescore.rescore_run(args.results, out=args.out)
         print(
             json.dumps(summary, indent=2) if args.json else rescore.format_rescore_report(summary)
+        )
+        return 0
+
+    if args.cmd == "metrics":
+        from chartwalker import metrics
+
+        if args.check_readme:
+            mismatches = metrics.verify_readme_metrics(
+                sandbox.REPO / "README.md",
+                repo_root=sandbox.REPO,
+                runs_dir=args.runs_dir,
+            )
+            if not mismatches:
+                print("README.md metrics are in sync.")
+                return 0
+            for mismatch in mismatches:
+                print(mismatch, file=sys.stderr)
+            return 1
+        snapshot = metrics.build_suite_snapshot(repo_root=sandbox.REPO, runs_dir=args.runs_dir)
+        print(
+            json.dumps(snapshot, indent=2)
+            if args.json
+            else metrics.format_metrics_markdown(snapshot)
+        )
+        return 0
+
+    if args.cmd == "portal":
+        from chartwalker import portal
+
+        receipt = portal.generate_portal(
+            args.out,
+            repo_root=sandbox.REPO,
+            runs_dir=args.runs_dir,
+        )
+        print(
+            f"Generated static portal at {receipt['out_dir']} "
+            f"({receipt['tasks']} tasks, {receipt['runs']} runs)."
         )
         return 0
 

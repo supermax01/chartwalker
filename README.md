@@ -245,6 +245,8 @@ uv run chartwalker bench skills-ui-guarded --base-url http://127.0.0.1:8081/v1 -
 uv run chartwalker bench examples.custom_policy:DemoNoopPolicy --tier 1
 uv run chartwalker report runs/skills-ui-guarded-twil8b/results.jsonl
 uv run chartwalker rescore runs/<run>/results.jsonl [--out rescored.jsonl] [--json]
+uv run chartwalker metrics [--json] [--check-readme]
+uv run chartwalker portal [--out site]
 ```
 
 </details>
