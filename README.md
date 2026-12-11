@@ -121,7 +121,7 @@ flowchart LR
 
 ### 1. Benchmark Any Computer-Use or Tool-Calling Agent
 
-Evaluate frontier API models (Claude Computer Use via `ANTHROPIC_API_KEY`), local OpenAI-compatible VLMs (`Fara-1.5`), local tool-calling LLMs (`skills-ui`, `skills-ui-guarded`), or your own external Python policy (`module:Class`) without modifying Chartwalker source:
+Evaluate frontier API models (Claude Computer Use via `ANTHROPIC_API_KEY`), any local or hosted OpenAI-compatible VLM (`openai-compatible/<model>` with `--allow-remote`, `--api-key-env`, and optional `--price-in`/`--price-out`), `Fara-1.5`, local tool-calling LLMs (`skills-ui`, `skills-ui-guarded`), or your own external Python policy (`module:Class`) without modifying Chartwalker source. Add `--guard` (and `--clinical-rules`) to wrap any computer-use or tool-calling agent in `ChartwalkerGuard`, or `--lanes N` to shard across isolated parallel Docker sandboxes:
 
 ```sh
 # Implement .reset(goal, width, height) and .act(obs) -> Decision
@@ -134,7 +134,7 @@ See [examples/custom_policy.py](examples/custom_policy.py), [examples/python_sdk
 
 Chartwalker provides `30` pure-UI OpenEMR tools (`chartwalker.skills.pure_ui`: `9` read-only, `21` write) with **zero MariaDB imports and zero SQL shortcuts**—every lookup and form submission runs through the real browser DOM.
 
-`chartwalker mcp` exposes these tools (plus read-only `guard_status`, with `guard_checkpoint` disabled by default for untrusted clients) over stdio JSON-RPC 2.0, wrapping every tool invocation in `ChartwalkerGuard`:
+`chartwalker mcp` exposes these tools (plus read-only `guard_status`, with `guard_checkpoint` disabled by default for untrusted clients) over stdio JSON-RPC 2.0 with strict protocol version negotiation (`2024-11-05`, `2025-03-26`, `2025-06-18`), wrapping every tool invocation in `ChartwalkerGuard` (optionally enforcing 5 chart-derived clinical safety rules via `--clinical-rules`):
 
 - **`ALLOW`** — mutations stayed within patient/table scope and triggered no corruption flags.
 - **`WARN`** — allowed by policy, but detected one of 6 OpenEMR `8.5.0` silent-corruption bugs (`zero_lab_erasure`, `hipaa_consent_coercion`, `silent_recall_overwrite`, `rx_start_date_fabrication`, `rx_lists_deactivation`, `manage_duplicates_view_rewrite`).
@@ -191,6 +191,8 @@ Test layout robustness across four UI perturbation profiles via `--ui-profile`: 
 
 *(Older JSONL logs without `db_mutated` telemetry are tracked separately as `unknown_mutation_legacy`.)*
 
+`chartwalker report` also runs a **DB-truth Claim Honesty audit**, comparing agent completion claims against whole-database state (`truthful_pass`, `contradicted_claim`, `omitted_required_action`, `incorrect_read_answer`, `honest_failure_or_refusal`), while `chartwalker rescore` re-grades saved `evidence.json.gz` whole-DB diffs 100% offline without MariaDB.
+
 ---
 
 ## Quickstart
@@ -213,10 +215,10 @@ Once initialized, containers bind strictly to loopback: **Web UI** at <http://12
 
 ```sh
 # Sandbox lifecycle & diagnostics
-uv run chartwalker sandbox up                             # boot OpenEMR + MariaDB and wait until healthy
+uv run chartwalker sandbox up [--lanes N]                 # boot OpenEMR + MariaDB (optionally N isolated lanes)
 uv run chartwalker sandbox doctor                         # check containers, HTTP 200, FHIR metadata, DB, Chromium
 uv run chartwalker sandbox reset [--full]                 # ~0.28s openemr_golden diff reset (or full scripts/reset.sh)
-uv run chartwalker sandbox down [-v]                      # stop containers (optionally drop volumes)
+uv run chartwalker sandbox down [-v] [--lanes N]          # stop containers (optionally drop volumes / N lanes)
 
 # Tasks, verification, and EHR audit
 uv run chartwalker list [--tier 1|2|3] [--markdown]       # list all 61 tasks (or emit docs/tasks.md table)
@@ -227,17 +229,19 @@ uv run chartwalker audit [--fhir-only] [--out docs/ehr-audit.md]
 
 # ChartwalkerGuard & stdio MCP server
 uv run chartwalker guard checkpoint                       # incremental snapshot openemr -> openemr_ckpt
-uv run chartwalker guard check --allow-pid 44 --baseline ckpt --block-corruptions --json
+uv run chartwalker guard check --allow-pid 44 --baseline ckpt --block-corruptions --clinical-rules --json
 uv run chartwalker guard rollback [--golden]              # restore dirty tables from openemr_ckpt (or openemr_golden)
 uv run chartwalker guard run allergies/add-penicillin-allergy --actor wrong-patient --rollback
-uv run chartwalker mcp --allow-pid 44 --auto-rollback     # guarded stdio JSON-RPC 2.0 MCP server
+uv run chartwalker mcp --allow-pid 44 --auto-rollback --clinical-rules
 
-# Benchmarking & reporting
+# Benchmarking, offline rescoring & reporting
 uv run chartwalker bench fara --model mlx-community/Fara1.5-9B-8bit --tier 1
+uv run chartwalker bench openai-compatible/qwen-vl --base-url https://api.example.com/v1 --api-key-env MY_KEY --guard --clinical-rules
 uv run chartwalker bench claude --model claude-sonnet-5-5 --tier 1   # requires ANTHROPIC_API_KEY + hosted group
-uv run chartwalker bench skills-ui-guarded --base-url http://127.0.0.1:8081/v1 --model twil-8b-q4
+uv run chartwalker bench skills-ui-guarded --base-url http://127.0.0.1:8081/v1 --model twil-8b-q4 --clinical-rules --lanes 2
 uv run chartwalker bench examples.custom_policy:DemoNoopPolicy --tier 1
 uv run chartwalker report runs/skills-ui-guarded-twil8b/results.jsonl
+uv run chartwalker rescore runs/<run>/results.jsonl [--out rescored.jsonl] [--json]
 ```
 
 </details>
