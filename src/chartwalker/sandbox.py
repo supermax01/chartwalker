@@ -24,7 +24,6 @@ from urllib.parse import urlparse
 import pymysql
 
 REPO = Path(os.environ.get("CHARTWALKER_REPO", str(Path(__file__).resolve().parents[2]))).resolve()
-LOCK_PATH = Path(tempfile.gettempdir()) / "chartwalker-sandbox.lock"
 _LOCK_STATE = threading.local()
 _LOCK_FILE = None
 _LOCK_GUARD = threading.RLock()
@@ -45,7 +44,8 @@ def local_urlopen(url_or_req: str | urllib.request.Request, *, timeout: float = 
     return opener.open(url_or_req, timeout=timeout)
 
 
-BASE_URL = os.environ.get("CHARTWALKER_BASE_URL", "http://127.0.0.1:8300")
+_WEB_PORT = int(os.environ.get("CHARTWALKER_WEB_PORT") or "8300")
+BASE_URL = os.environ.get("CHARTWALKER_BASE_URL") or f"http://127.0.0.1:{_WEB_PORT}"
 assert_local(BASE_URL)
 OE_USER = os.environ.get("CHARTWALKER_OE_USER", "admin")
 OE_PASS = os.environ.get("CHARTWALKER_OE_PASS", "pass")
@@ -60,6 +60,10 @@ DB = {
     "password": os.environ.get("CHARTWALKER_DB_PASS", "root"),
     "database": os.environ.get("CHARTWALKER_DB_NAME", "openemr"),
 }
+LOCK_PATH = Path(
+    os.environ.get("CHARTWALKER_LOCK_PATH")
+    or (Path(tempfile.gettempdir()) / f"chartwalker-sandbox-{DB['port']}.lock")
+)
 
 
 # Chromium flags that confine the browser to the sandbox: every request to a
