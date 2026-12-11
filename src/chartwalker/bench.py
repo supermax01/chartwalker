@@ -116,6 +116,10 @@ def make_actor(
     price_out: float | None = None,
     context_window: int | None = None,
 ):
+    if kind == "human":
+        from chartwalker.human import human_actor
+
+        return human_actor(task)
     resolved_key = _resolve_api_key(kind, api_key_env)
     is_guarded = guarded or kind == "skills-ui-guarded"
     g = None
@@ -329,6 +333,8 @@ def _agent_config(
         cfg = {**vp_info, "screenshot_history": hist}
     elif kind == "claude":  # claude_cu: history is append-only, so every screenshot is kept
         cfg = {**vp_info, "screenshot_history": "all"}
+    elif kind == "human":
+        cfg = dict(vp_info)
     elif kind in ("skills", "skills-ui", "skills-ui-guarded"):
         cfg = (
             {"max_turns": max_turns}
@@ -378,7 +384,7 @@ def manifest(
     return {
         "agent": kind,
         "model": model,
-        "base_url": None if kind == "claude" else base_url,  # the Claude adapter does not use it
+        "base_url": None if kind in ("claude", "human") else base_url,  # no model server URL
         "repeats": repeats,
         "max_steps": max_steps if max_steps is not None else "tier-default",
         **extra_steps,
@@ -704,6 +710,10 @@ def run(
                 ep_kwargs["evidence_path"] = evidence_file
             if accepts_var_kw or "repeat" in ep_params:
                 ep_kwargs["repeat"] = r
+            if (kind == "human" or getattr(actor, "requires_headed", False)) and (
+                accepts_var_kw or "headless" in ep_params
+            ):
+                ep_kwargs["headless"] = False
             try:
                 res = episode.run(task, actor, f"{kind}:{model}#{r}", **ep_kwargs)
                 row = {

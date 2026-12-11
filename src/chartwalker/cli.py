@@ -3,6 +3,7 @@
 chartwalker list [--markdown]                list tasks (--markdown: the table in docs/tasks.md)
 chartwalker run TASK [--actor NAME]          run oracle (default), noop or a control
 chartwalker verify [TASK ...]                oracle must pass, noop and controls must fail
+chartwalker prove [OPTIONS]                  run sandbox doctor and live proof suites
 chartwalker bench AGENT [TASK ...]          benchmark an agent or policy across tasks
 chartwalker report RESULTS                   summarize a benchmark results.jsonl file
 chartwalker rescore RESULTS [--out PATH]     re-grade saved episode evidence offline
@@ -126,8 +127,8 @@ def _build_parser() -> argparse.ArgumentParser:
     b.add_argument(
         "agent",
         help=(
-            "fara, claude, skills, skills-ui, skills-ui-guarded, openai-compatible/<model>, "
-            "or external module:Class Policy"
+            "human, fara, claude, skills, skills-ui, skills-ui-guarded, "
+            "openai-compatible/<model>, or external module:Class Policy"
         ),
     )
     b.add_argument("task", nargs="*", help="optional task IDs (defaults to all tasks)")
@@ -202,6 +203,37 @@ def _build_parser() -> argparse.ArgumentParser:
     au.add_argument("--json", type=Path, default=None, help="write full JSON audit payload")
     au.add_argument("--inventory", type=Path, default=None, help="export cohort inventory JSON")
     au.add_argument("--fhir-only", action="store_true", help="skip live UI sweeps")
+    au.add_argument(
+        "--skip-fhir-probes",
+        action="store_true",
+        help="skip live OAuth2 FHIR R4 write probes",
+    )
+
+    pv = sub.add_parser(
+        "prove",
+        help="run sandbox doctor and live proof suites",
+        description="Run sandbox diagnostics and live OpenEMR proof suites, emitting a receipt.",
+    )
+    pv.add_argument(
+        "--suite",
+        action="append",
+        default=None,
+        help="pytest suite path to run (repeatable; defaults to all live proof suites)",
+    )
+    pv.add_argument("--skip-doctor", action="store_true", help="skip sandbox doctor check")
+    pv.add_argument(
+        "--json",
+        nargs="?",
+        const="-",
+        default=None,
+        help="output proof receipt as JSON (optionally writing to PATH)",
+    )
+    pv.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="write proof receipt (JSON or Markdown) to PATH",
+    )
 
     sb = sub.add_parser(
         "sandbox",
@@ -437,7 +469,10 @@ def _dispatch(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.cmd == "audit":
         from chartwalker import audit
 
-        report = audit.run_ui_audit(include_ui=not args.fhir_only)
+        report = audit.run_ui_audit(
+            include_ui=not args.fhir_only,
+            include_fhir_probes=not args.skip_fhir_probes and not args.fhir_only,
+        )
         if args.inventory:
             audit.export_cohort_inventory(args.inventory)
         if args.json:
@@ -451,11 +486,29 @@ def _dispatch(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             print(md, end="")
         return 0
 
+    if args.cmd == "prove":
+        from chartwalker import prove
+
+        receipt = prove.run_prove(suites=args.suite, skip_doctor=args.skip_doctor)
+        want_json = args.json is not None
+        json_text = json.dumps(receipt, indent=2) + "\n"
+        rendered = json_text if want_json else prove.format_prove_markdown(receipt)
+        if args.json not in (None, "-"):
+            json_path = Path(args.json)
+            json_path.parent.mkdir(parents=True, exist_ok=True)
+            json_path.write_text(json_text)
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(rendered)
+        print(rendered, end="")
+        return 0 if receipt["ok"] else 1
+
     if args.cmd == "bench":
         from chartwalker import bench
         from chartwalker.agent.actor import slug
 
         builtins = {
+            "human": "human",
             "fara": "mlx-community/Fara1.5-9B-8bit",
             "claude": "claude-sonnet-5-5",
             "skills": "local",
@@ -470,7 +523,7 @@ def _dispatch(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             )
         if not is_openai_compat and args.agent not in builtins and ":" not in args.agent:
             ap.error(
-                "agent must be fara, claude, skills, skills-ui, skills-ui-guarded, "
+                "agent must be human, fara, claude, skills, skills-ui, skills-ui-guarded, "
                 "openai-compatible/<model>, or module:Class"
             )
         if args.lanes < 1:

@@ -28,9 +28,9 @@ def test_fhir_write_gap_counts():
     assert len(supported) == 9
     assert len(unsupported) == 12
     t2 = [c for c in audit.FHIR_COVERAGE.values() if tasks.BY_ID[c.task_id].tier == 2]
-    assert len(t2) == 9
+    assert len(t2) == 11
     t3 = [c for c in audit.FHIR_COVERAGE.values() if tasks.BY_ID[c.task_id].tier == 3]
-    assert len(t3) == 22
+    assert len(t3) == 36
     assert audit.FHIR_COVERAGE["admin/add-insurance-company"].advertised_illusion is True
     assert audit.FHIR_COVERAGE["admin/add-specialist"].advertised_illusion is True
 
@@ -142,6 +142,33 @@ def test_render_markdown_contains_required_sections():
                 },
             }
         ],
+        "fhir_write_probes": {
+            "openemr_version": "8.5.0",
+            "token_acquired": True,
+            "summary": {"total": 2, "positive_controls_ok": 1, "gaps_or_illusions_proven": 1},
+            "probes": [
+                {
+                    "name": "patient-create",
+                    "method": "POST",
+                    "path": "/apis/default/fhir/Patient",
+                    "http_status": 201,
+                    "changed_tables": ["patient_data"],
+                    "outcome_kind": "created",
+                    "matches_advertised_capability": True,
+                    "detail": "Created 1 patient_data row(s) via POST /fhir/Patient.",
+                },
+                {
+                    "name": "diagnostic-report-create",
+                    "method": "POST",
+                    "path": "/apis/default/fhir/DiagnosticReport",
+                    "http_status": 405,
+                    "changed_tables": [],
+                    "outcome_kind": "not_implemented",
+                    "matches_advertised_capability": True,
+                    "detail": "POST /fhir/DiagnosticReport returned HTTP 405 Not Implemented.",
+                },
+            ],
+        },
         "probes": [
             {
                 "id": "probe/view-manage-duplicates",
@@ -176,6 +203,9 @@ def test_render_markdown_contains_required_sections():
     md = audit.render_markdown(report)
     assert "## Executive summary" in md
     assert "## 1. FHIR R4 write gap & CapabilityStatement reconciliation" in md
+    assert "## Live FHIR R4 Write Probes (OpenEMR 8.5.0)" in md
+    assert "`patient-create`" in md
+    assert "`diagnostic-report-create`" in md
     assert "## 2. Silent EHR-induced database corruptions (measured live)" in md
     assert "## 3. Read-idempotence violations (page-view mutations)" in md
     assert "## 4. Per-workflow full database mutation footprint" in md
