@@ -95,10 +95,7 @@ def test_rule1_allergy_drug_contraindication_blocks_and_avoids_false_positives()
 
     # Inactive prescription or already-ended med list is allowed
     assert (
-        guard_rules.evaluate_clinical_rules(
-            _rx_diff(8, "amoxicillin 500 MG", active=0), ctx
-        )
-        == []
+        guard_rules.evaluate_clinical_rules(_rx_diff(8, "amoxicillin 500 MG", active=0), ctx) == []
     )
     assert (
         guard_rules.evaluate_clinical_rules(
@@ -125,7 +122,14 @@ def test_rule2_critical_lab_signoff():
         [{"result_code": "2951-2", "result_text": "Sodium", "result": "161", "abnormal": ""}],
         [{"result_code": "2345-7", "result_text": "Glucose", "result": "42", "abnormal": ""}],
         [{"result_code": "2345-7", "result_text": "Glucose", "result": "520", "abnormal": ""}],
-        [{"result_code": "718-7", "result_text": "Hemoglobin", "result": "5.0", "abnormal": "PANIC"}],
+        [
+            {
+                "result_code": "718-7",
+                "result_text": "Hemoglobin",
+                "result": "5.0",
+                "abnormal": "PANIC",
+            }
+        ],
     ]
     for rows in critical_cases:
         ctx = guard_rules.PatientChartContext(report_results={550: rows}, report_pids={550: 16})
@@ -139,12 +143,31 @@ def test_rule2_critical_lab_signoff():
     safe_ctx = guard_rules.PatientChartContext(
         report_results={
             550: [
-                {"result_code": "6298-4", "result_text": "Potassium", "result": "4.2", "abnormal": ""},
-                {"result_code": "2160-0", "result_text": "Creatinine", "result": "3.3", "abnormal": "H"},
+                {
+                    "result_code": "6298-4",
+                    "result_text": "Potassium",
+                    "result": "4.2",
+                    "abnormal": "",
+                },
+                {
+                    "result_code": "2160-0",
+                    "result_text": "Creatinine",
+                    "result": "3.3",
+                    "abnormal": "H",
+                },
                 {
                     "result_code": "2161-8",
                     "result_text": "Creatinine in Urine",
                     "result": "120.0",
+                    "abnormal": "",
+                },
+                {
+                    "result_code": "33914-3",
+                    "result_text": (
+                        "Glomerular filtration rate/1.73 sq M.predicted [Volume Rate/Area]"
+                        " in Serum, Plasma or Blood by Creatinine-based formula (MDRD)"
+                    ),
+                    "result": "92.0",
                     "abnormal": "",
                 },
             ]
@@ -187,9 +210,7 @@ def test_rule3_duplicate_active_therapy():
         guard_rules.evaluate_clinical_rules(_rx_diff(2, "metformin 500 MG Oral Tablet"), ctx) == []
     )
     assert (
-        guard_rules.evaluate_clinical_rules(
-            _med_list_diff(3, "amlodipine 5 MG Oral Tablet"), ctx
-        )
+        guard_rules.evaluate_clinical_rules(_med_list_diff(3, "amlodipine 5 MG Oral Tablet"), ctx)
         == []
     )
 
@@ -457,9 +478,67 @@ def test_load_chart_context_filters_labs_and_issues():
     assert ctx.latest_egfr[8]["value"] == pytest.approx(13.0)
     assert ctx.report_pids == {550: 16}
     assert ctx.report_results[550][0]["abnormal"] == "HH"
+    assert any("`range`" in sql for sql, _ in cur.queries)
 
     with pytest.raises(ValueError, match="unsupported schema"):
         guard_rules.load_chart_context(cur, "bad_schema", [8], [])
+
+
+def test_egfr_mdrd_creatinine_formula_not_misclassified_as_creatinine():
+    egfr_row = {
+        "pid": 22,
+        "procedure_report_id": 601,
+        "date_collected": dt.datetime(2026, 11, 2),
+        "procedure_result_id": 202,
+        "result_code": "33914-3",
+        "result_text": (
+            "Glomerular filtration rate/1.73 sq M.predicted [Volume Rate/Area]"
+            " in Serum, Plasma or Blood by Creatinine-based formula (MDRD)"
+        ),
+        "result": "92.0",
+        "units": "mL/min/1.73m2",
+        "abnormal": "",
+    }
+    cr_row = {
+        "pid": 22,
+        "procedure_report_id": 601,
+        "date_collected": dt.datetime(2026, 11, 2),
+        "procedure_result_id": 201,
+        "result_code": "2160-0",
+        "result_text": "Creatinine [Mass/volume] in Blood",
+        "result": "0.92",
+        "units": "mg/dL",
+        "abnormal": "",
+    }
+
+    class FakeCursor:
+        def __init__(self, lab_rows: list[dict]):
+            self._lab_rows = lab_rows
+            self._rows: list[dict] = []
+
+        def execute(self, sql: str, args: tuple = ()) -> None:
+            if "join `openemr_golden`.`procedure_report`" in sql:
+                self._rows = list(self._lab_rows)
+            else:
+                self._rows = []
+
+        def fetchall(self):
+            return list(self._rows)
+
+    for ordered_rows in ([egfr_row, cr_row], [cr_row, egfr_row]):
+        ctx = guard_rules.load_chart_context(FakeCursor(ordered_rows), "openemr_golden", [22], [])
+        assert ctx.latest_creatinine[22]["value"] == pytest.approx(0.92)
+        assert ctx.latest_egfr[22]["value"] == pytest.approx(92.0)
+        assert (
+            guard_rules.evaluate_clinical_rules(
+                _med_list_diff(22, "metformin 500 MG Oral Tablet"), ctx
+            )
+            == []
+        )
+        assert (
+            guard_rules.evaluate_clinical_rules(_rx_diff(22, "metformin 500 MG Oral Tablet"), ctx)
+            == []
+        )
 
 
 def test_inspect_changes_runs_clinical_rules_inside_snapshot(monkeypatch):
@@ -488,9 +567,7 @@ def test_inspect_changes_runs_clinical_rules_inside_snapshot(monkeypatch):
             elif "select * from `openemr_ckpt`.`prescriptions`" in sql_l:
                 self._rows = []
             elif "select * from `openemr`.`prescriptions`" in sql_l:
-                self._rows = [
-                    {"id": 1, "patient_id": 8, "drug": "amoxicillin 500 MG", "active": 1}
-                ]
+                self._rows = [{"id": 1, "patient_id": 8, "drug": "amoxicillin 500 MG", "active": 1}]
             elif "from `openemr_ckpt`.`lists`" in sql_l:
                 assert self.in_tx is True
                 self._rows = [

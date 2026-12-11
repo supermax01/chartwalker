@@ -402,7 +402,9 @@ def test_guard_check_step_and_loop_step_guard(monkeypatch):
     with sync_playwright() as p:
         browser = p.chromium.launch()
         pg = browser.new_page(viewport={"width": 1280, "height": 800})
-        pg.set_content("<button id=b style='position:absolute;left:10px;top:10px;width:80px;height:40px'>Go</button>")
+        pg.set_content(
+            "<button id=b style='position:absolute;left:10px;top:10px;width:80px;height:40px'>Go</button>"
+        )
         try:
             env = BrowserEnv(pg, settle_ms=10)
             run = run_agent(

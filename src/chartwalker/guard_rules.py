@@ -287,6 +287,8 @@ def _norm_date_str(val: Any) -> str:
 
 
 def _is_creatinine_row(row: dict[str, Any]) -> bool:
+    if _is_egfr_row(row):
+        return False
     code = str(row.get("result_code") or "").strip()
     text = str(row.get("result_text") or "").strip().lower()
     if "urine" in text:
@@ -388,7 +390,7 @@ def load_chart_context(
         res_rows = _query(
             cur,
             f"select procedure_result_id, procedure_report_id, result_code,"
-            f" result_text, result, units, range, abnormal"
+            f" result_text, result, units, `range`, abnormal"
             f" from `{base}`.`procedure_result`"
             f" where procedure_report_id in ({ph})"
             f" order by procedure_result_id asc",
@@ -402,7 +404,9 @@ def load_chart_context(
 
 
 def _row_freeze(row: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
-    return tuple(sorted((k, str(v) if isinstance(v, (dt.date, dt.datetime)) else v) for k, v in row.items()))
+    return tuple(
+        sorted((k, str(v) if isinstance(v, (dt.date, dt.datetime)) else v) for k, v in row.items())
+    )
 
 
 def _diff_rows(
@@ -473,7 +477,7 @@ def _allergy_conflict(drug_title: str, allergy_title: str) -> str | None:
 
 
 def _newly_added_medications(
-    captured: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]]
+    captured: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]],
 ) -> list[tuple[str, int | None, str]]:
     """Return (table, pid, drug_title) for newly added active prescriptions and medication lists."""
     out: list[tuple[str, int | None, str]] = []
@@ -527,7 +531,7 @@ def _critical_result_reasons(res: dict[str, Any]) -> list[str]:
     if code in _K_LOINCS or "potassium" in text:
         if val >= 6.0 or val <= 2.5:
             reasons.append(f"potassium={val:g}")
-    elif "urine" not in text and (code in _CR_LOINCS or "creatinine" in text):
+    elif _is_creatinine_row(res):
         if val >= 4.0:
             reasons.append(f"creatinine={val:g}")
     elif code in _NA_LOINCS or "sodium" in text:
@@ -665,7 +669,9 @@ def evaluate_clinical_rules(
             b_end = _norm_date_str(before_r.get("enddate"))
             a_end = _norm_date_str(after_r.get("enddate"))
             if b_end and a_end and b_end != a_end:
-                raw_pid = after_r.get("pid") if after_r.get("pid") is not None else before_r.get("pid")
+                raw_pid = (
+                    after_r.get("pid") if after_r.get("pid") is not None else before_r.get("pid")
+                )
                 pid = int(raw_pid) if raw_pid not in (None, "") else None
                 title = after_r.get("title") or before_r.get("title") or f"id={after_r.get('id')}"
                 violations.append(
