@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from chartwalker import guard as _guard
 from chartwalker.agent import actions as A
 from chartwalker.agent.env import BrowserEnv, Observation
 
@@ -48,6 +50,7 @@ class AgentRun:
     actions: int = 0  # actions executed (a step can batch several)
     failed_actions: int = 0
     dialog_actions: int = 0
+    guard: dict | None = None
 
 
 class Recorder:
@@ -83,6 +86,8 @@ class Recorder:
             "dialogs": run.dialogs,
             "seconds": round(run.seconds, 1),
         }
+        if run.guard is not None:
+            summary["guard"] = run.guard
         (self.dir / "run.json").write_text(json.dumps(summary, indent=2, default=str))
 
 
@@ -93,10 +98,12 @@ def run_agent(
     *,
     max_steps: int = 30,
     recorder: Recorder | None = None,
+    step_guard: Callable[[int], dict | None] | None = None,
 ) -> AgentRun:
     t0 = time.monotonic()
     run = AgentRun(status="max_steps")
     policy.reset(goal, env.width, env.height)
+    guard_receipts: list[dict] = []
 
     def record(obs: Observation, d: A.Decision, error: str = "") -> None:
         run.usage += d.usage
@@ -153,6 +160,15 @@ def run_agent(
                     executed = None
                     break
             record(obs, d, error)
+            if step_guard is not None and (executed is None or executed > 0):
+                raw_rcpt = step_guard(len(run.steps))
+                if raw_rcpt is not None:
+                    rcpt = raw_rcpt.to_dict() if hasattr(raw_rcpt, "to_dict") else raw_rcpt
+                    guard_receipts.append(rcpt)
+                    run.guard = _guard.summarize_guard_receipts(guard_receipts)
+                    guard_note = _guard.format_guard_note(rcpt)
+                    if guard_note:
+                        note = f"{note}\n{guard_note}" if note else guard_note
             terminal = terminal or env.terminal
             if isinstance(terminal, A.Done):
                 run.status, run.answer = "done", terminal.answer

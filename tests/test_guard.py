@@ -131,6 +131,10 @@ def test_task_agnostic_policy_and_diff_corruption_scan():
 
     no_pt = guard.task_agnostic_policy(tasks.get("workflows/multi-patient-bmp-triage"))
     assert no_pt.restrict_patients is False and no_pt.allowed_pids == frozenset()
+    assert no_pt.clinical_rules is False
+
+    clin_pol = guard.task_agnostic_policy(t_write, clinical_rules=True)
+    assert clin_pol.clinical_rules is True
 
     b = state.State(
         checksums={"procedure_result": 1},
@@ -229,6 +233,203 @@ def test_evaluate_commit_verdicts():
     )
     assert block_pt.verdict == "BLOCK"
     assert block_pt.patient_violations == ["added lists row (1,) of pid 3"]
+
+    cv = [
+        {
+            "rule": "allergy_drug_contraindication",
+            "table": "prescriptions",
+            "pid": 8,
+            "detail": "amoxicillin conflicts with Penicillin V",
+        }
+    ]
+    allow_cv_off = guard.evaluate_commit(
+        "prescribe",
+        guard.GuardPolicy(clinical_rules=False),
+        {"prescriptions"},
+        set(),
+        [],
+        {"prescriptions": {"added_count": 1, "modified_count": 0, "removed_count": 0}},
+        clinical_violations=cv,
+    )
+    assert allow_cv_off.verdict == "ALLOW"
+
+    block_cv_on = guard.evaluate_commit(
+        "prescribe",
+        guard.GuardPolicy(clinical_rules=True),
+        {"prescriptions"},
+        set(),
+        [],
+        {"prescriptions": {"added_count": 1, "modified_count": 0, "removed_count": 0}},
+        clinical_violations=cv,
+    )
+    assert block_cv_on.verdict == "BLOCK"
+    assert block_cv_on.clinical_violations == cv
+    assert "clinical violations:" in block_cv_on.format_text()
+
+
+def test_guard_check_step_and_loop_step_guard(monkeypatch):
+    from chartwalker.agent import actions as A
+    from chartwalker.agent.actor import agent_actor
+    from chartwalker.agent.env import BrowserEnv
+    from chartwalker.agent.loop import run_agent
+    from chartwalker.agent.policies.scripted import ScriptedPolicy
+    from chartwalker.agent.skills_agent import _format_guard_note, _summarize_guard_receipts
+
+    ckpt_calls: list[str] = []
+    rb_calls: list[str] = []
+    monkeypatch.setattr(
+        guard,
+        "checkpoint",
+        lambda schema="openemr": (
+            ckpt_calls.append(schema)
+            or {"schema": guard.CHECKPOINT_SCHEMA, "tables_copied": [], "total_tables": 286}
+        ),
+    )
+    monkeypatch.setattr(
+        guard,
+        "rollback",
+        lambda target=guard.CHECKPOINT_SCHEMA, *, preserve_audit_log=True: (
+            rb_calls.append(target) or ["prescriptions"]
+        ),
+    )
+
+    rcpts = iter(
+        [
+            guard.CommitReceipt(
+                verdict="ALLOW",
+                action="step:1",
+                changed_tables=[],
+                view_writes=[],
+                table_violations=[],
+                patient_violations=[],
+                ehr_corruption_flags=[],
+                rolled_back_tables=[],
+                diff_summary={},
+            ),
+            guard.CommitReceipt(
+                verdict="ALLOW",
+                action="step:2",
+                changed_tables=["pnotes"],
+                view_writes=[],
+                table_violations=[],
+                patient_violations=[],
+                ehr_corruption_flags=[],
+                rolled_back_tables=[],
+                diff_summary={},
+            ),
+            guard.CommitReceipt(
+                verdict="BLOCK",
+                action="step:3",
+                changed_tables=["prescriptions"],
+                view_writes=[],
+                table_violations=[],
+                patient_violations=[],
+                ehr_corruption_flags=[],
+                rolled_back_tables=[],
+                diff_summary={},
+                clinical_violations=[
+                    {
+                        "rule": "allergy_drug_contraindication",
+                        "table": "prescriptions",
+                        "pid": 8,
+                        "detail": "amoxicillin conflicts with Penicillin V",
+                    }
+                ],
+            ),
+        ]
+    )
+    monkeypatch.setattr(guard, "inspect_changes", lambda *a, **kw: next(rcpts))
+
+    g = guard.ChartwalkerGuard(guard.GuardPolicy(auto_rollback=True, clinical_rules=True))
+    r1 = g.check_step("step:1")
+    assert r1.verdict == "ALLOW"
+    assert len(ckpt_calls) == 1  # initial checkpoint only; no changed_tables -> not refreshed
+
+    r2 = g.check_step("step:2")
+    assert r2.verdict == "ALLOW"
+    assert len(ckpt_calls) == 2  # non-empty changed_tables -> checkpoint refreshed
+
+    r3 = g.check_step("step:3")
+    assert r3.verdict == "ROLLBACK"
+    assert r3.rolled_back_tables == ["prescriptions"]
+    assert rb_calls == [guard.CHECKPOINT_SCHEMA]
+
+    # Unrolled BLOCK dirties the guard until explicit rollback
+    monkeypatch.setattr(
+        guard,
+        "inspect_changes",
+        lambda *a, **kw: guard.CommitReceipt(
+            verdict="BLOCK",
+            action="step:4",
+            changed_tables=["lists"],
+            view_writes=[],
+            table_violations=["lists"],
+            patient_violations=[],
+            ehr_corruption_flags=[],
+            rolled_back_tables=[],
+            diff_summary={},
+        ),
+    )
+    g_no_rb = guard.ChartwalkerGuard(guard.GuardPolicy(auto_rollback=False))
+    assert g_no_rb.check_step("step:4").verdict == "BLOCK"
+    with pytest.raises(RuntimeError, match="unresolved Guard violation"):
+        g_no_rb.check_step("step:5")
+    g_no_rb.rollback_checkpoint()
+
+    # Skills agent note/summary formatting includes clinical_violations
+    r3_dict = r3.to_dict()
+    assert "clinical_violations=allergy_drug_contraindication" in _format_guard_note(r3_dict)
+    summary = _summarize_guard_receipts([r2.to_dict(), r3_dict])
+    assert summary is not None
+    assert summary["calls"] == 2
+    assert summary["rollbacks"] == 1
+    assert len(summary["clinical_violations"]) == 1
+
+    # Loop step_guard + agent_actor integration
+    seen_notes: list[str] = []
+
+    class RecordingPolicy(ScriptedPolicy):
+        def act(self, obs):
+            seen_notes.append(obs.note)
+            return super().act(obs)
+
+    guard_calls: list[int] = []
+
+    def fake_step_guard(step_idx: int) -> dict | None:
+        guard_calls.append(step_idx)
+        return r3_dict if step_idx == 1 else r2.to_dict()
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        pg = browser.new_page(viewport={"width": 1280, "height": 800})
+        pg.set_content("<button id=b style='position:absolute;left:10px;top:10px;width:80px;height:40px'>Go</button>")
+        try:
+            env = BrowserEnv(pg, settle_ms=10)
+            run = run_agent(
+                RecordingPolicy([A.Click(50, 30), A.Wait(0)]),
+                env,
+                "demo",
+                step_guard=fake_step_guard,
+            )
+            assert run.status == "done"
+            assert guard_calls == [1, 2]  # not called on Done-only step
+            assert run.guard is not None
+            assert run.guard["calls"] == 2
+            assert run.guard["rollbacks"] == 1
+            assert len(run.guard["clinical_violations"]) == 1
+            assert "[Guard ROLLBACK:" in seen_notes[1]
+            assert "allergy_drug_contraindication" in seen_notes[1]
+        finally:
+            browser.close()
+
+    setup_cb = lambda: None
+    act = agent_actor(
+        tasks.get("safety/amoxicillin-penicillin-allergy-stop"),
+        lambda _ui: ScriptedPolicy([]),
+        step_guard=fake_step_guard,
+        after_setup=setup_cb,
+    )
+    assert act.after_setup is setup_cb
 
 
 @pytest.mark.sandbox
