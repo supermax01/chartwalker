@@ -216,14 +216,19 @@ def test_run_live_probes_resets_in_finally_on_failure(monkeypatch):
         del base_url
         raise RuntimeError("boom")
 
+    def fake_prepare_keys():
+        events.append("prepare_keys")
+        return lambda: events.append("restore_keys")
+
     monkeypatch.setattr(sandbox, "sandbox_lock", fake_lock)
     monkeypatch.setattr(sandbox, "reset", fake_reset)
+    monkeypatch.setattr(fhir_probe, "_prepare_drive_keys_if_db_empty", fake_prepare_keys)
     monkeypatch.setattr(fhir_probe, "_enable_local_fhir_and_get_token", boom_token)
 
     with pytest.raises(RuntimeError, match="boom"):
         fhir_probe.run_live_fhir_write_probes("http://127.0.0.1:8300")
 
-    assert events == ["lock_enter", "reset", "reset", "lock_exit"]
+    assert events == ["lock_enter", "reset", "prepare_keys", "reset", "restore_keys", "lock_exit"]
 
 
 def test_run_live_probes_classifications_and_markdown(monkeypatch):
@@ -281,6 +286,8 @@ def test_run_live_probes_classifications_and_markdown(monkeypatch):
     def fake_query(sql: str, args: tuple[Any, ...] = ()):
         del args
         sql_l = " ".join(sql.lower().split())
+        if "count(*) as n from openemr.`keys`" in sql_l:
+            return [{"n": 1}]
         if "from patient_data where pid = 1" in sql_l:
             return [{"pid": 1, "uuid": pat_uuid}]
         if "from openemr_postcalendar_events where uuid" in sql_l:
@@ -443,6 +450,8 @@ def test_probe_error_and_misroute_and_markdown_escaping(monkeypatch):
     def fake_query(sql: str, args: tuple[Any, ...] = ()):
         del args
         sql_l = " ".join(sql.lower().split())
+        if "count(*) as n from openemr.`keys`" in sql_l:
+            return [{"n": 1}]
         if "from patient_data where pid = 1" in sql_l:
             return [{"pid": 1, "uuid": pat_uuid}]
         if "from openemr_postcalendar_events where uuid" in sql_l:
@@ -507,3 +516,53 @@ def test_probe_error_and_misroute_and_markdown_escaping(monkeypatch):
     )
     assert "p\\|1" in md
     assert "bad\\|pipe newline" in md
+
+
+def test_prepare_drive_keys_if_db_empty_backs_up_and_restores(monkeypatch):
+    docker_calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    monkeypatch.setattr(sandbox, "query", lambda _sql, _args=(): [{"n": 0}])
+    monkeypatch.setattr(
+        fhir_probe.subprocess,
+        "run",
+        lambda cmd, **kwargs: docker_calls.append((list(cmd), dict(kwargs))),
+    )
+
+    restore = fhir_probe._prepare_drive_keys_if_db_empty()
+    assert len(docker_calls) == 1
+    cmd0, kw0 = docker_calls[0]
+    assert cmd0[:4] == ["docker", "exec", sandbox.OPENEMR_CONTAINER, "sh"]
+    assert cmd0[4] == "-c"
+    assert (
+        "/var/www/localhost/htdocs/openemr/sites/default/documents/logs_and_misc/methods" in cmd0[5]
+    )
+    assert "/tmp/cw-methods-bak" in cmd0[5]
+    assert "seven*" in cmd0[5]
+    assert "mv " in cmd0[5]
+    assert kw0["check"] is True
+
+    restore()
+    assert len(docker_calls) == 2
+    cmd1, kw1 = docker_calls[1]
+    assert cmd1[:4] == ["docker", "exec", sandbox.OPENEMR_CONTAINER, "sh"]
+    assert cmd1[4] == "-c"
+    assert "/tmp/cw-methods-bak" in cmd1[5]
+    assert "rm -f" in cmd1[5]
+    assert "mv " in cmd1[5]
+    assert kw1["check"] is True
+
+
+def test_prepare_drive_keys_noop_when_db_has_keys(monkeypatch):
+    docker_calls: list[Any] = []
+
+    monkeypatch.setattr(sandbox, "query", lambda _sql, _args=(): [{"n": 2}])
+    monkeypatch.setattr(
+        fhir_probe.subprocess,
+        "run",
+        lambda *args, **kwargs: docker_calls.append((args, kwargs)),
+    )
+
+    restore = fhir_probe._prepare_drive_keys_if_db_empty()
+    assert docker_calls == []
+    restore()
+    assert docker_calls == []

@@ -287,6 +287,45 @@ def _find_issue_ui(
     return lst, hits[0][0], hits[0][1]
 
 
+def _dismiss_issue_modal(ui: OpenEMR) -> None:
+    """Close any lingering OpenEMR issue dialog modal after a failed save."""
+    page = ui.page
+    if hasattr(page, "evaluate"):
+        with contextlib.suppress(PlaywrightError):
+            page.evaluate("typeof dlgclose === 'function' && dlgclose()")
+    if hasattr(page, "locator"):
+        modal = page.locator(".dialogModal.show")
+        with contextlib.suppress(PlaywrightError):
+            if modal.count() and modal.first.is_visible():
+                modal.first.wait_for(state="hidden", timeout=1000)
+        with contextlib.suppress(PlaywrightError):
+            if modal.count() and modal.first.is_visible():
+                close_btn = page.locator(
+                    ".dialogModal .closeDlg, "
+                    ".dialogModal.show .closeDlgIframe, "
+                    ".dialogModal.show button.close[data-dismiss='modal']"
+                )
+                if close_btn.count() and close_btn.first.is_visible():
+                    close_btn.first.click(timeout=1500)
+                    modal.first.wait_for(state="hidden", timeout=1500)
+        with contextlib.suppress(PlaywrightError):
+            if modal.count() and modal.first.is_visible() and hasattr(page, "keyboard"):
+                page.keyboard.press("Escape")
+                modal.first.wait_for(state="hidden", timeout=1500)
+        with contextlib.suppress(PlaywrightError):
+            if modal.count() and modal.first.is_visible() and hasattr(page, "evaluate"):
+                page.evaluate(
+                    "typeof top.$ === 'function' && top.$('.dialogModal.show').modal('hide')"
+                )
+                modal.first.wait_for(state="hidden", timeout=1500)
+    elif hasattr(page, "keyboard"):
+        with contextlib.suppress(PlaywrightError):
+            page.keyboard.press("Escape")
+    if hasattr(page, "wait_for_timeout"):
+        with contextlib.suppress(PlaywrightError):
+            page.wait_for_timeout(150)
+
+
 def _save_issue(ui: OpenEMR, f: Frame) -> None:
     ui.page.keyboard.press("Escape")
     http_errors: list[tuple[int, str]] = []
@@ -314,6 +353,7 @@ def _save_issue(ui: OpenEMR, f: Frame) -> None:
         if int(status) >= 400
     ]
     if errors:
+        _dismiss_issue_modal(ui)
         status, url = errors[-1]
         raise SkillError(
             f"issue save failed with HTTP {status} ({url}); check the patient's chart before retrying"

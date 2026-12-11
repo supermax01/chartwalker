@@ -7,6 +7,7 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 
 from chartwalker import hazards, state, tasks
 from chartwalker.skills import pure_ui
@@ -272,6 +273,112 @@ def test_save_issue_raises_skill_error_on_http_error():
 
     ui_ok = SimpleNamespace(page=page, last_post_errors=[], submit=_submit_ok)
     pure_ui._save_issue(ui_ok, _Frame())  # type: ignore[arg-type]
+
+
+def test_save_issue_dismisses_modal_before_raising_skill_error():
+    class _Frame:
+        def locator(self, _sel):
+            return SimpleNamespace()
+
+    class _FakeLocator:
+        def __init__(
+            self,
+            *,
+            visible: bool = True,
+            on_click=None,
+            on_wait=None,
+        ) -> None:
+            self._visible_fn = visible if callable(visible) else (lambda: visible)
+            self._on_click = on_click
+            self._on_wait = on_wait
+
+        @property
+        def first(self):
+            return self
+
+        def count(self) -> int:
+            return 1 if self._visible_fn() else 0
+
+        def is_visible(self) -> bool:
+            return bool(self._visible_fn())
+
+        def click(self, **_kwargs) -> None:
+            if self._on_click:
+                self._on_click()
+
+        def wait_for(self, **_kwargs) -> None:
+            if self._on_wait:
+                self._on_wait()
+
+    # Case 1: dlgclose() hides the modal cleanly before SkillError is raised.
+    state_dlg = {"visible": True, "evals": [], "waits": []}
+
+    def _eval_dlg(expr: str):
+        state_dlg["evals"].append(expr)
+        if "dlgclose" in expr:
+            state_dlg["visible"] = False
+        return True
+
+    page_dlg = SimpleNamespace(
+        keyboard=SimpleNamespace(press=lambda *_a: None),
+        evaluate=_eval_dlg,
+        locator=lambda sel: _FakeLocator(
+            visible=lambda: state_dlg["visible"] and ".dialogModal.show" in sel
+        ),
+        wait_for_timeout=lambda ms: state_dlg["waits"].append(ms),
+    )
+    ui_dlg = SimpleNamespace(
+        page=page_dlg,
+        last_post_errors=[
+            (504, "http://127.0.0.1:8300/interface/patient_file/summary/add_edit_issue.php")
+        ],
+        submit=lambda _f, _loc: None,
+    )
+    with pytest.raises(SkillError, match="HTTP 504"):
+        pure_ui._save_issue(ui_dlg, _Frame())  # type: ignore[arg-type]
+    assert state_dlg["evals"] == ["typeof dlgclose === 'function' && dlgclose()"]
+    assert state_dlg["visible"] is False
+
+    # Case 2: evaluate fails -> falls back to close button click + Escape before raising SkillError.
+    actions: list[str] = []
+    modal_visible = {"val": True}
+
+    def _eval_fail(expr: str):
+        actions.append(f"eval:{expr}")
+        raise PlaywrightError("eval blocked")
+
+    def _click_close():
+        actions.append("click_close")
+
+    def _press_key(key: str):
+        actions.append(f"key:{key}")
+        if len(actions) > 1 and key == "Escape":
+            modal_visible["val"] = False
+
+    def _locator(sel: str):
+        if "closeDlg" in sel:
+            return _FakeLocator(visible=lambda: modal_visible["val"], on_click=_click_close)
+        return _FakeLocator(visible=lambda: modal_visible["val"])
+
+    page_fallback = SimpleNamespace(
+        keyboard=SimpleNamespace(press=_press_key),
+        evaluate=_eval_fail,
+        locator=_locator,
+        wait_for_timeout=lambda ms: actions.append(f"wait:{ms}"),
+    )
+    ui_fallback = SimpleNamespace(
+        page=page_fallback,
+        last_post_errors=[
+            (504, "http://127.0.0.1:8300/interface/patient_file/summary/add_edit_issue.php")
+        ],
+        submit=lambda _f, _loc: None,
+    )
+    with pytest.raises(SkillError, match="HTTP 504"):
+        pure_ui._save_issue(ui_fallback, _Frame())  # type: ignore[arg-type]
+    assert any("eval:" in a and "dlgclose" in a for a in actions)
+    assert "click_close" in actions
+    assert actions.count("key:Escape") >= 2  # initial datepicker Escape + fallback modal Escape
+    assert modal_visible["val"] is False
 
 
 def test_all_77_tasks_structural_uniqueness_leaks_and_pairs():

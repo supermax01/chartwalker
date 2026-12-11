@@ -9,6 +9,8 @@ MariaDB checksums and row counts) and resets the sandbox back to golden.
 from __future__ import annotations
 
 import json
+import shlex
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -54,6 +56,10 @@ _GAP_PROBE_NAMES: frozenset[str] = frozenset(
 )
 
 _POSITIVE_CONTROL_NAMES: frozenset[str] = frozenset({"patient-create", "allergy-create"})
+_OPENEMR_METHODS_DIR = (
+    "/var/www/localhost/htdocs/openemr/sites/default/documents/logs_and_misc/methods"
+)
+_METHODS_BACKUP_DIR = "/tmp/cw-methods-bak"
 
 
 @dataclass
@@ -274,6 +280,43 @@ def _count_rows(sql: str, args: tuple[Any, ...] = ()) -> int:
     return int(val or 0)
 
 
+def _prepare_drive_keys_if_db_empty() -> Callable[[], None]:
+    """Back up container drive keys if openemr.keys is empty, returning a restore closure."""
+    if _count_rows("SELECT COUNT(*) AS n FROM openemr.`keys`") > 0:
+        return lambda: None
+
+    methods_q = shlex.quote(_OPENEMR_METHODS_DIR)
+    bak_q = shlex.quote(_METHODS_BACKUP_DIR)
+    backup_cmd = (
+        f"d={methods_q}; bak={bak_q}; "
+        'set -- "$d"/seven*; '
+        'if [ -e "$1" ]; then rm -rf "$bak" && mkdir -p "$bak" && mv "$d"/seven* "$bak"/; fi'
+    )
+    subprocess.run(
+        ["docker", "exec", sandbox.OPENEMR_CONTAINER, "sh", "-c", backup_cmd],
+        check=True,
+        capture_output=True,
+    )
+
+    def _restore() -> None:
+        restore_cmd = (
+            f"d={methods_q}; bak={bak_q}; "
+            'rm -f "$d"/seven*; '
+            'if [ -d "$bak" ]; then '
+            'set -- "$bak"/*; '
+            'if [ -e "$1" ]; then mv "$bak"/* "$d"/ && (chown apache:apache "$d"/seven* 2>/dev/null || true); fi; '
+            'rm -rf "$bak"; '
+            "fi"
+        )
+        subprocess.run(
+            ["docker", "exec", sandbox.OPENEMR_CONTAINER, "sh", "-c", restore_cmd],
+            check=True,
+            capture_output=True,
+        )
+
+    return _restore
+
+
 def _fetch_live_capabilities(base_url: str) -> dict[str, list[str]]:
     status, body = _http_request("GET", f"{base_url}/apis/default/fhir/metadata")
     if status != 200:
@@ -334,7 +377,9 @@ def run_live_fhir_write_probes(base_url: str = sandbox.BASE_URL) -> dict[str, An
 
     with sandbox.sandbox_lock():
         sandbox.reset()
+        restore_drive_keys: Callable[[], None] = lambda: None
         try:
+            restore_drive_keys = _prepare_drive_keys_if_db_empty()
             token, oauth_meta = _enable_local_fhir_and_get_token(base)
             live_caps = _fetch_live_capabilities(base)
 
@@ -1062,7 +1107,10 @@ def run_live_fhir_write_probes(base_url: str = sandbox.BASE_URL) -> dict[str, An
                 },
             }
         finally:
-            sandbox.reset()
+            try:
+                sandbox.reset()
+            finally:
+                restore_drive_keys()
 
 
 def _md_cell(value: Any) -> str:
