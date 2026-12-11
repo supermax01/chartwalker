@@ -23,7 +23,8 @@ from chartwalker.skills import pure_ui
 from chartwalker.skills.errors import SkillError
 from chartwalker.ui import OpenEMR
 
-MCP_PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+MCP_PROTOCOL_VERSION = "2025-03-26"
 
 _GUARD_TOOLS: list[dict[str, Any]] = [
     {
@@ -267,16 +268,18 @@ class McpServer:
         is_notification = "id" not in msg
         req_id = msg.get("id")
         method = msg["method"]
-        params = msg.get("params") or {}
+        params = msg.get("params", {})
 
         if is_notification:
             return None
 
         if method == "initialize":
-            client_proto = params.get("protocolVersion") if isinstance(params, dict) else None
+            if not isinstance(params, dict):
+                return _jsonrpc_error(req_id, -32602, "Invalid params")
+            client_proto = params.get("protocolVersion")
             proto = (
                 client_proto
-                if isinstance(client_proto, str) and client_proto
+                if isinstance(client_proto, str) and client_proto in SUPPORTED_PROTOCOL_VERSIONS
                 else MCP_PROTOCOL_VERSION
             )
             return _jsonrpc_result(
